@@ -1093,7 +1093,7 @@ namespace Myria.Server.ClassicRealm.Hubs
                 return new NpcShopBuyResult(false, "invalid_item", 0, 0);
 
             // Class restriction check for equipment.
-            if (item is EquipmentItem eq && !eq.IsTool && !eq.IsUsableBy(player))
+            if (item is EquipmentItem eq && !eq.IsTool && !eq.FitsClass(player))
                 return new NpcShopBuyResult(false, "wrong_class", 0, 0);
 
             using var held = await locks.AcquireAsync(player.Name);
