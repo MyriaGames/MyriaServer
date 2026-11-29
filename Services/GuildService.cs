@@ -389,38 +389,16 @@ namespace Myria.Server.ClassicRealm.Services
 
         // ── Rookie operations ─────────────────────────────────────────────────────
 
-        /// <summary>Hires a character as a rookie. Caller must be Elite+.</summary>
-        public async Task<(bool success, string error, int rookieCharId, int guildId)> HireRookieAsync(
+        /// <summary>
+        /// "Hires" a character as a rookie: sends a rookie invite (Elite+), which the character has to
+        /// accept. It used to enroll them on the spot without asking (user decision 2026-11-29: rookies
+        /// are always asked). Returns the invite id in place of the rookie's character id.
+        /// </summary>
+        public async Task<(bool success, string error, int inviteId, int guildId)> HireRookieAsync(
             int recruiterCharId, string rookieCharName)
         {
-            var membership = await GetMembershipAsync(recruiterCharId);
-            if (membership is null || membership.Rank < GuildRank.Elite)
-                return (false, "Insufficient rank to hire rookies.", 0, 0);
-
-            var rookieCount = await db.GuildRookies.CountAsync(r => r.GuildId == membership.GuildId);
-            if (rookieCount >= MaxRookies)
-                return (false, "The guild's rookie roster is full.", 0, 0);
-
-            var rookie = await db.Characters.FirstOrDefaultAsync(c => c.Name == rookieCharName);
-            if (rookie is null)
-                return (false, $"No character named '{rookieCharName}' was found.", 0, 0);
-
-            if (await IsInGuildOrRookieAsync(rookie.Id))
-                return (false, $"{rookieCharName} is already in a guild or rookie program.", 0, 0);
-
-            if (rookie.Level >= 20)
-                return (false, "Only characters below level 20 can be hired as rookies.", 0, 0);
-
-            db.GuildRookies.Add(new GuildRookie
-            {
-                GuildId              = membership.GuildId,
-                CharacterId          = rookie.Id,
-                RecruiterCharacterId = recruiterCharId,
-                HiredAt              = DateTime.UtcNow
-            });
-            await db.SaveChangesAsync();
-
-            return (true, "", rookie.Id, membership.GuildId);
+            var (success, error, inviteId, _, guildId) = await InviteAsync(recruiterCharId, rookieCharName, asRookie: true);
+            return (success, error, inviteId, guildId);
         }
 
         /// <summary>Promotes a rookie to a full Member. Caller must be Officer+.</summary>

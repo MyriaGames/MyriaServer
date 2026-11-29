@@ -1343,6 +1343,7 @@ namespace Myria.Server.ClassicRealm.Hubs
                     return true;
                 }
 
+                QuestManager.ConsumeRequiredItems(player, active);   // the bag pays the delivery
                 active.GrantRewards(player);
 
                 if (active.IsRepeatable)
@@ -3603,26 +3604,9 @@ namespace Myria.Server.ClassicRealm.Hubs
         /// <summary>Hires a character as a guild rookie directly (Elite+). The rookie is notified if online.</summary>
         public async Task GuildHireRookie(string rookieName)
         {
-            using var scope = scopeFactory.CreateScope();
-            var db  = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            var svc = scope.ServiceProvider.GetRequiredService<GuildService>();
-
-            var myId = await GetCharacterIdByNameAsync(db, DisplayName());
-            var (success, error, _, guildId) = await svc.HireRookieAsync(myId, rookieName);
-
-            if (!success) { await Clients.Caller.SendAsync("GuildError", error); return; }
-
-            var rookieConn = presence.GetConnectionByName(rookieName);
-            if (rookieConn is not null)
-            {
-                var guild = await db.Guilds.FindAsync(guildId);
-                await Clients.Client(rookieConn).SendAsync(
-                    "GuildRookieHired", guildId, guild?.Name, guild?.Tag);
-                await Groups.AddToGroupAsync(rookieConn, GuildService.GuildGroup(guildId));
-            }
-
-            await Clients.Group(GuildService.GuildGroup(guildId))
-                .SendAsync("GuildRookieAdded", rookieName);
+            // Rookies are always asked (user decision 2026-11-29): this sends a rookie invite, the
+            // same as GuildSendInvite(asRookie: true), instead of enrolling them on the spot.
+            await GuildSendInvite(rookieName, asRookie: true);
         }
 
         /// <summary>Promotes a rookie to a full Member (Officer+).</summary>
