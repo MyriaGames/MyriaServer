@@ -195,6 +195,24 @@ public class V02AuditTests
         Assert.Equal(player.MaxHealth, player.CurrentHealth);
     }
 
+    // ── MONO-010 on main: the Merchant's Seal can be bought ──────────────────
+
+    [Fact]
+    public async Task MerchantSeal_CanBeBought_FromTheGeneralTrader()
+    {
+        using var realm = await HubHarness.CreateAsync();
+        var bob = realm.Connect("bob");
+        Assert.True(await realm.Hub(bob).LoadCharacter("Bobchar"));
+        Assert.True(await realm.PlaceAsync(bob, 1));   // Royas: healer, smith, trader
+        var player = realm.Session.Get(bob.ConnectionId)!;
+        player.Money.TryAdd(10_000);
+
+        var result = await realm.Hub(bob).BuyFromNpcShop("trader_default", PlayerShopService.SealItemId, 1);
+
+        Assert.True(result.Success, result.Reason);
+        Assert.Single(player.Inventory.Items, i => i.Id == PlayerShopService.SealItemId);
+    }
+
     // ── V02-014: shop payout ─────────────────────────────────────────────────
 
     [Fact]
