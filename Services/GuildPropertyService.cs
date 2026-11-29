@@ -236,15 +236,16 @@ namespace Myria.Server.Realm.Services
 
         // ── House: sale listing ────────────────────────────────────────────────
 
-        /// <summary>Lists the guild house for sale. Ward or Leader only.</summary>
+        /// <summary>Lists the guild house for sale. Leader only (user decision 2026-11-29: a Ward
+        /// or Officer could sell the house, with every room the treasury paid for, at any price).</summary>
         public async Task<(bool success, string error)> ListHouseForSaleAsync(
             int characterId, long askingPrice)
         {
             if (askingPrice <= 0)
                 return (false, "Asking price must be greater than zero.");
 
-            var member = await GetMemberAtOrAboveAsync(characterId, GuildRank.Ward);
-            if (member is null) return (false, "Ward or Leader rank required.");
+            var member = await GetMemberAtOrAboveAsync(characterId, GuildRank.Leader);
+            if (member is null) return (false, "Only the guild leader can sell the guild house.");
 
             var property = await db.GuildProperties
                 .Include(p => p.Listing)
@@ -264,11 +265,11 @@ namespace Myria.Server.Realm.Services
             return (true, "");
         }
 
-        /// <summary>Removes the house sale listing. Ward or Leader only.</summary>
+        /// <summary>Removes the house sale listing. Leader only, like listing it.</summary>
         public async Task<(bool success, string error)> DelistHouseAsync(int characterId)
         {
-            var member = await GetMemberAtOrAboveAsync(characterId, GuildRank.Ward);
-            if (member is null) return (false, "Ward or Leader rank required.");
+            var member = await GetMemberAtOrAboveAsync(characterId, GuildRank.Leader);
+            if (member is null) return (false, "Only the guild leader can sell the guild house.");
 
             var listing = await db.GuildHouseListings
                 .FirstOrDefaultAsync(l => l.SellerGuildId == member.GuildId);
