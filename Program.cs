@@ -324,6 +324,11 @@ await app.Services.GetRequiredService<DynamicQuestService>().LoadAsync();
 // Must run before UseRateLimiter (which reads Connection.RemoteIpAddress) so a trusted proxy's
 // X-Forwarded-For header has already been applied.
 app.UseForwardedHeaders(forwardedHeadersOptions);
+// Outdated game clients are refused (see ClientVersionGate) - before rate limiting/auth, so they
+// get the readable "please update" answer rather than some later error.
+Myria.Server.ClassicRealm.Services.ClientVersionGate.Use(app, Myria.Server.ClassicRealm.Services.ClientVersionGate.Required(
+    app.Configuration["Clients:MinimumVersion"],
+    File.Exists(versionMarkerPath) ? File.ReadAllText(versionMarkerPath) : null));
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
