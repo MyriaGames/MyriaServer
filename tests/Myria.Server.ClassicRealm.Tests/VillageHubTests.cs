@@ -19,7 +19,7 @@ public class VillageHubTests
 
         Assert.True(await realm.Hub(bob).JoinAdventurersGuild());
         var world = realm.World.State!;
-        while (world.PopulationGap(new PopulationKey(4, 33)) == 0) world.Tick();
+        while (world.PopulationGap(new PopulationKey(4, 8)) == 0) world.Tick();
 
         var offers = await realm.Hub(bob).GetDynamicQuestOffers(DynamicQuestRules.GuildNpcId);
         Assert.Contains(offers, o => o.Preview.RequiredRoomId == 4);

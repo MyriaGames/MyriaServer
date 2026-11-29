@@ -12,7 +12,7 @@ namespace Myria.Server.ClassicRealm.Tests;
 /// v0.3 quest rework, part 2, through the real hub and game data: the Adventurers' Guild, bounties
 /// for overrun rooms near a guild house, supply requests from NPCs low on stock, how a gap is shared
 /// between players, hand-ins, staleness and persistence. Room 1 (Royas) has the guild house and
-/// smith_default; room 2, one exit north, is an overworld room with monsters 33-36.
+/// smith_default; room 2, one exit north, is an overworld room with monsters 33 and 36 (levels 1-2).
 /// </summary>
 [Collection("RealmDb")]
 public class DynamicQuestHubTests

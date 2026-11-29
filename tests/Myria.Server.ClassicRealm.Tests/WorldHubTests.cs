@@ -12,7 +12,7 @@ namespace Myria.Server.ClassicRealm.Tests;
 /// v0.3 quest rework, part 1, through the real hub and game data: room populations gate which
 /// monsters can be fought, shop purchases drain NPC stock, sales refill it, and the state survives
 /// a save/load. Room 1 (Royas) has smith_default and trader_default; room 2 is an overworld room
-/// with monsters 33-36.
+/// with monsters 33 and 36 (levels 1-2).
 /// </summary>
 [Collection("RealmDb")]
 public class WorldHubTests
@@ -36,7 +36,7 @@ public class WorldHubTests
     {
         var (realm, bob, _) = await BobInRoomAsync(2);
         using var _r = realm;
-        foreach (var id in new[] { 33, 34, 35 }) Exhaust(realm.World.State!, 2, id);
+        foreach (var id in new[] { 33 }) Exhaust(realm.World.State!, 2, id);
 
         var start = await realm.Hub(bob).StartGroupCombat(2, soloOnly: false);
 
@@ -49,7 +49,7 @@ public class WorldHubTests
     {
         var (realm, bob, _) = await BobInRoomAsync(2);
         using var _r = realm;
-        foreach (var id in new[] { 33, 34, 35, 36 }) Exhaust(realm.World.State!, 2, id);
+        foreach (var id in new[] { 33, 36 }) Exhaust(realm.World.State!, 2, id);
 
         var group = await realm.Hub(bob).StartGroupCombat(2, soloOnly: true);
         var solo  = await realm.Hub(bob).StartCombat(2);
