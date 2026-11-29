@@ -964,6 +964,11 @@ namespace Myria.Server.ClassicRealm.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<float>("CraftQuality")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("REAL")
+                        .HasDefaultValue(1f);
+
                     b.Property<string>("ItemId")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -979,9 +984,12 @@ namespace Myria.Server.ClassicRealm.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("UpgradeLevel")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
-                    b.HasIndex("PlayerShopId", "ItemId")
+                    b.HasIndex("PlayerShopId", "ItemId", "UpgradeLevel", "CraftQuality")
                         .IsUnique();
 
                     b.ToTable("PlayerShopItems");

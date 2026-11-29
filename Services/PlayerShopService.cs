@@ -7,7 +7,7 @@ namespace Myria.Server.ClassicRealm.Services
     // No display name here, by design - same convention as CharacterInventoryItem: only ItemId
     // is persisted/transmitted, the client resolves display name/icon/etc. from its own shared
     // item catalog (ItemFactory), same source of truth the server itself loads from.
-    public record PlayerShopItemDto(string ItemId, int Quantity, long? Price);
+    public record PlayerShopItemDto(string ItemId, int Quantity, long? Price, int UpgradeLevel = 0, float CraftQuality = 1f);
 
     public record PlayerShopEffectiveState(bool Online, bool OwnerPresent, bool HasSeal, bool Visible, bool Remote);
 
@@ -105,7 +105,7 @@ namespace Myria.Server.ClassicRealm.Services
         // the same item if present; a newly-deposited stack is never listed for sale (Price null)
         // even if a previous stack of the same item was - the owner has to price it explicitly.
         public async Task<(bool ok, string error, List<PlayerShopItemDto>? items)> DepositAsync(
-            string ownerName, string itemId, int quantity)
+            string ownerName, string itemId, int quantity, int upgradeLevel = 0, float craftQuality = 1f)
         {
             var shop = await db.PlayerShops.Include(s => s.Items)
                 .Include(s => s.OwnerCharacter)
@@ -113,7 +113,7 @@ namespace Myria.Server.ClassicRealm.Services
             if (shop is null) return (false, "no_shop", null);
             if (quantity <= 0) return (false, "invalid_qty", null);
 
-            var existing = shop.Items.FirstOrDefault(i => i.ItemId == itemId);
+            var existing = shop.Items.FirstOrDefault(i => i.Is(itemId, upgradeLevel, craftQuality));
             if (existing is not null)
             {
                 existing.Quantity += quantity;
@@ -126,7 +126,11 @@ namespace Myria.Server.ClassicRealm.Services
                 if (shop.Items.Count >= Myria.Lib.Core.Entities.Characters.Inventory.PageSize)
                     return (false, "storage_full", null);
 
-                shop.Items.Add(new PlayerShopItem { ItemId = itemId, Quantity = quantity, Price = null });
+                shop.Items.Add(new PlayerShopItem
+                {
+                    ItemId = itemId, Quantity = quantity, Price = null,
+                    UpgradeLevel = upgradeLevel, CraftQuality = craftQuality
+                });
             }
 
             await db.SaveChangesAsync();
@@ -136,7 +140,7 @@ namespace Myria.Server.ClassicRealm.Services
         // Returns the quantity actually withdrawn (capped to what's stored) so the caller can
         // hand exactly that many back to the owner's live inventory - 0 if nothing was there.
         public async Task<(bool ok, string error, int withdrawn, List<PlayerShopItemDto>? items)> WithdrawAsync(
-            string ownerName, string itemId, int quantity)
+            string ownerName, string itemId, int quantity, int upgradeLevel = 0, float craftQuality = 1f)
         {
             var shop = await db.PlayerShops.Include(s => s.Items)
                 .Include(s => s.OwnerCharacter)
@@ -144,7 +148,7 @@ namespace Myria.Server.ClassicRealm.Services
             if (shop is null) return (false, "no_shop", 0, null);
             if (quantity <= 0) return (false, "invalid_qty", 0, null);
 
-            var item = shop.Items.FirstOrDefault(i => i.ItemId == itemId);
+            var item = shop.Items.FirstOrDefault(i => i.Is(itemId, upgradeLevel, craftQuality));
             if (item is null) return (false, "not_in_storage", 0, null);
 
             int withdrawn = Math.Min(quantity, item.Quantity);
@@ -157,7 +161,7 @@ namespace Myria.Server.ClassicRealm.Services
         }
 
         public async Task<(bool ok, string error, List<PlayerShopItemDto>? items)> SetPriceAsync(
-            string ownerName, string itemId, long? price)
+            string ownerName, string itemId, long? price, int upgradeLevel = 0, float craftQuality = 1f)
         {
             if (itemId == SealItemId) return (false, "seal_not_listable", null);
             if (price is <= 0 or > MaxUnitPrice) return (false, "invalid_price", null);
@@ -167,7 +171,7 @@ namespace Myria.Server.ClassicRealm.Services
                 .SingleOrDefaultAsync(s => s.OwnerCharacter.Name == ownerName);
             if (shop is null) return (false, "no_shop", null);
 
-            var item = shop.Items.FirstOrDefault(i => i.ItemId == itemId);
+            var item = shop.Items.FirstOrDefault(i => i.Is(itemId, upgradeLevel, craftQuality));
             if (item is null) return (false, "not_in_storage", null);
 
             item.Price = price;
@@ -181,7 +185,7 @@ namespace Myria.Server.ClassicRealm.Services
         // to actually decrement storage - so there's never a reservation to undo if a later
         // check fails. Mirrors TradeService.ConfirmTrade's "re-validate at commit time" shape.
         public async Task<(PlayerShopItemDto? item, PlayerShopEffectiveState state)> ValidatePurchaseAsync(
-            string ownerName, string itemId, int quantity)
+            string ownerName, string itemId, int quantity, int upgradeLevel = 0, float craftQuality = 1f)
         {
             var shop = await db.PlayerShops.Include(s => s.Items)
                 .Include(s => s.OwnerCharacter)
@@ -192,10 +196,10 @@ namespace Myria.Server.ClassicRealm.Services
             var state = GetEffectiveState(shop, ownerName);
             if (!state.Visible) return (null, state);
 
-            var item = shop.Items.FirstOrDefault(i => i.ItemId == itemId);
+            var item = shop.Items.FirstOrDefault(i => i.Is(itemId, upgradeLevel, craftQuality));
             if (item is null || item.Price is null || item.Quantity < quantity) return (null, state);
 
-            return (new PlayerShopItemDto(item.ItemId, quantity, item.Price), state);
+            return (new PlayerShopItemDto(item.ItemId, quantity, item.Price, item.UpgradeLevel, item.CraftQuality), state);
         }
 
         // Only call once every buyer-side check has already passed - returns false (nothing
@@ -205,12 +209,13 @@ namespace Myria.Server.ClassicRealm.Services
         // changed Quantity between our read and our SaveChangesAsync, EF's UPDATE affects zero
         // rows and throws DbUpdateConcurrencyException instead of two buyers both getting the
         // last unit (see the 2026-09-10 security audit for the pre-fix duplication scenario).
-        public async Task<bool> CommitSaleAsync(string ownerName, string itemId, int quantity)
+        public async Task<bool> CommitSaleAsync(string ownerName, string itemId, int quantity,
+            int upgradeLevel = 0, float craftQuality = 1f)
         {
             var shop = await db.PlayerShops.Include(s => s.Items)
                 .Include(s => s.OwnerCharacter)
                 .SingleOrDefaultAsync(s => s.OwnerCharacter.Name == ownerName);
-            var item = shop?.Items.FirstOrDefault(i => i.ItemId == itemId);
+            var item = shop?.Items.FirstOrDefault(i => i.Is(itemId, upgradeLevel, craftQuality));
             if (item is null || item.Quantity < quantity) return false;
 
             item.Quantity -= quantity;
@@ -228,7 +233,7 @@ namespace Myria.Server.ClassicRealm.Services
             }
         }
 
-        private static List<PlayerShopItemDto> ToDtos(IEnumerable<PlayerShopItem> items) =>
-            items.Select(i => new PlayerShopItemDto(i.ItemId, i.Quantity, i.Price)).ToList();
+        public static List<PlayerShopItemDto> ToDtos(IEnumerable<PlayerShopItem> items) =>
+            items.Select(i => new PlayerShopItemDto(i.ItemId, i.Quantity, i.Price, i.UpgradeLevel, i.CraftQuality)).ToList();
     }
 }
