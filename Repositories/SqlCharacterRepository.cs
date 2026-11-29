@@ -49,7 +49,17 @@ namespace Myria.Server.Realm.Repositories
             return ReconstructCharacter(c);
         }
 
-        public async Task SaveAsync(string username, GameChar character)
+        public Task SaveAsync(string username, GameChar character) => SaveCoreAsync(username, character, allowInsert: true);
+
+        /// <summary>
+        /// Saves a live game session: like <see cref="SaveAsync"/>, but never creates the row. A
+        /// session whose character was deleted meanwhile (account deletion while playing) used to
+        /// re-insert it here - and after the username was freed, a new account of that name got it.
+        /// Returns false when the row no longer exists.
+        /// </summary>
+        public Task<bool> SaveExistingAsync(string username, GameChar character) => SaveCoreAsync(username, character, allowInsert: false);
+
+        private async Task<bool> SaveCoreAsync(string username, GameChar character, bool allowInsert)
         {
             character.CurrentRoomId = character.CurrentRoom?.Id ?? character.CurrentRoomId;
 
@@ -71,6 +81,7 @@ namespace Myria.Server.Realm.Repositories
 
             if (record is null)
             {
+                if (!allowInsert) return false;
                 // In normal operation this branch shouldn't fire: GameHub only ever calls
                 // SaveAsync for a character already loaded via LoadCharacter, which requires
                 // the row to already exist. Real character creation goes through
@@ -83,6 +94,7 @@ namespace Myria.Server.Realm.Repositories
 
             MapCharacterToCharacter(character, record);
             await db.SaveChangesAsync();
+            return true;
         }
 
         public async Task DeleteAsync(string username, string characterName)

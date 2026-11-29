@@ -302,8 +302,12 @@ namespace Myria.Server.Realm.Controllers
 
             if (record is not null)
             {
-                db.Characters.Remove(record);
-                await db.SaveChangesAsync();
+                // Same rule as Save: a character in play can't be deleted - its live session would
+                // otherwise re-insert it on the next save (SqlCharacterRepository.SaveAsync).
+                if (session.GetConnectionId(record.Name) is not null)
+                    return Conflict(new { message = "This character is currently in play." });
+
+                await CharacterDeletion.DeleteAsync(db, new[] { record });
             }
 
             return NoContent();
