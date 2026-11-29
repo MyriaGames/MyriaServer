@@ -59,8 +59,10 @@ public class WorldHubTests
     }
 
     [Fact]
-    public async Task BuyingFromAnNpc_DrainsItsStockOfTheItemAndItsIngredients()
+    public async Task BuyingFromAnNpc_DrainsItsStockOfTheItem()
     {
+        // v0.3: shop gear isn't crafted (crafted gear is its own tiered line), so a purchase drains
+        // only the item's own stock; the smith's ingots drain passively (WorldStateTests).
         var (realm, bob, player) = await BobInRoomAsync(1);
         using var _r = realm;
         Assert.True(player.Money.TryAdd(ItemFactory.CreateItem("iron_sword")!.BuyPrice));
@@ -68,13 +70,12 @@ public class WorldHubTests
         var sword = new StockKey(1, "smith_default", "iron_sword");
         var ingot = new StockKey(1, "smith_default", "iron_ingot");
         int swordBefore = world.GetStock(sword), ingotBefore = world.GetStock(ingot);
-        int ingotsPerSword = CraftingService.GetRecipe("smith_default", "iron_sword")!.Ingredients.Single(i => i.ItemId == "iron_ingot").Amount;
 
         var result = await realm.Hub(bob).BuyFromNpcShop("smith_default", "iron_sword", 1);
 
         Assert.True(result.Success, result.Reason);
         Assert.Equal(swordBefore - 1, world.GetStock(sword));
-        Assert.Equal(ingotBefore - ingotsPerSword, world.GetStock(ingot));
+        Assert.Equal(ingotBefore, world.GetStock(ingot));
     }
 
     [Fact]
