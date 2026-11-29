@@ -340,7 +340,16 @@ namespace Myria.Server.ClassicRealm.Services
         public async Task<(bool success, string error, int guildId)> LeaveGuildAsync(int characterId)
         {
             var membership = await GetMembershipAsync(characterId);
-            if (membership is null) return (false, "You are not in a guild.", 0);
+            if (membership is null)
+            {
+                // Rookies have no GuildMember row - they couldn't leave at all and stayed locked out
+                // of every other guild until the hiring guild fired them.
+                var rookie = await db.GuildRookies.FirstOrDefaultAsync(r => r.CharacterId == characterId);
+                if (rookie is null) return (false, "You are not in a guild.", 0);
+                db.GuildRookies.Remove(rookie);
+                await db.SaveChangesAsync();
+                return (true, "", rookie.GuildId);
+            }
 
             if (membership.Rank == GuildRank.Leader)
                 return (false, "Transfer leadership or disband the guild before leaving.", 0);

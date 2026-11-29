@@ -98,13 +98,22 @@ namespace Myria.Server.ClassicRealm.Controllers
             if (!IsAuthorized())
                 return Forbid();
 
-            var records = await db.Characters.Where(c => c.UserId == username).ToListAsync();
-            if (records.Count > 0)
+            // A character of this account in play: end its session first, WITHOUT saving. It used to
+            // stay live and its next save (disconnect/periodic) re-inserted the deleted character -
+            // later owned by whoever registered the freed username.
+            var liveConn = presence.GetConnectionByAccount(username);
+            if (liveConn is not null && session.Get(liveConn) is { } live)
             {
-                db.Characters.RemoveRange(records);
-                await db.SaveChangesAsync();
+                using (await locks.AcquireAsync(live.Name))
+                    session.Remove(liveConn);
             }
 
+            var records = await db.Characters.Where(c => c.UserId == username).ToListAsync();
+            // Friends, guild rows and shops first - they used to make this fail with a foreign-key error.
+            await CharacterDeletion.DeleteAsync(db, records);
+
+            if (liveConn is not null)
+                await KickAsync(username, "ForceLogout");
             return NoContent();
         }
 

@@ -56,7 +56,18 @@ namespace Myria.Server.ClassicRealm.Hubs
             {
                 try
                 {
-                    await repo.SaveAsync(username, player);
+                    // Live sessions only update an existing row (see SaveExistingAsync).
+                    if (repo is Myria.Server.ClassicRealm.Repositories.SqlCharacterRepository sql)
+                    {
+                        if (!await sql.SaveExistingAsync(username, player))
+                        {
+                            logger.LogWarning("Not saving {Character} ({Context}): the character no longer exists",
+                                player.Name, context);
+                            return false;
+                        }
+                    }
+                    else
+                        await repo.SaveAsync(username, player);
                     return true;
                 }
                 catch (Exception ex) when (attempt < maxAttempts)
@@ -148,21 +159,36 @@ namespace Myria.Server.ClassicRealm.Hubs
             var displayName = presence.GetDisplayName(Context.ConnectionId);
             var roomId      = presence.GetRoom(Context.ConnectionId);
 
-            // Auto-save session player and notify guild of offline status
-            var player   = keptForPvp ? null : session.Remove(Context.ConnectionId);
+            // Auto-save session player and notify guild of offline status.
+            // Removal and save happen under the character lock: a trade (or any other locked
+            // two-character operation) running at the same moment either finishes first and is
+            // included in this save, or sees the session gone and cancels. Unlocked, a stale
+            // disconnect save could land after the trade's save and keep the given items (dupe).
+            // A session kept for a PvP reconnect is neither removed nor saved here.
             var username = Context.User?.Identity?.Name;
-
-            logger.LogInformation("{User} disconnected (conn {Conn}, character {Character})",
-                username, Context.ConnectionId, player?.Name ?? "none");
+            var live     = session.Get(Context.ConnectionId);
+            using (await locks.AcquireAsync(live?.Name))
             {
-                using var scope = scopeFactory.CreateScope();
-                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                // null if a reconnect already moved this live session to its new connection
+                // (TryReattach) - then the character stays in its fight and nothing is saved here.
+                var player = keptForPvp ? null : session.Remove(Context.ConnectionId);
+
+                logger.LogInformation("{User} disconnected (conn {Conn}, character {Character})",
+                    username, Context.ConnectionId, player?.Name ?? "none");
+
+                if (player != null)
+                    await LeaveGroupFightOnDisconnectAsync(player);
 
                 if (player != null && username != null)
                 {
-                    var repo = scope.ServiceProvider.GetRequiredService<ICharacterRepository>();
+                    using var saveScope = scopeFactory.CreateScope();
+                    var repo = saveScope.ServiceProvider.GetRequiredService<ICharacterRepository>();
                     await SaveCharacterReliablyAsync(repo, username, player, "disconnect");
                 }
+            }
+            {
+                using var scope = scopeFactory.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
                 if (displayName is not null)
                 {
@@ -208,15 +234,51 @@ namespace Myria.Server.ClassicRealm.Hubs
                     await Clients.Group(RoomGroup(ownShop.RoomId)).SendAsync("ShopClosed", displayName);
             }
 
-            var gcPartyId = groupCombat.RemoveConn(Context.ConnectionId);
-            if (gcPartyId is not null)
-            {
-                var abortSnap = EmptyGroupSnapshot() with { Finished = true };
-                await Clients.Group(PartyService.PartyGroup(gcPartyId))
-                    .SendAsync("GroupCombatFinished", abortSnap);
-            }
+            // Normally already done by LeaveGroupFightOnDisconnectAsync; this only drops a stale
+            // mapping (e.g. the session had moved to a new connection).
+            groupCombat.RemoveConn(Context.ConnectionId);
 
             await base.OnDisconnectedAsync(exception);
+        }
+
+        /// <summary>
+        /// Takes a disconnecting character out of its party fight, like fleeing. It used to stay
+        /// in the encounter: nobody could act on its turn (the party was stuck until everyone
+        /// fled), and after a reconnect the fresh character was wired to the old object, whose
+        /// XP/loot then got overwritten by the next save. A character that was already dead in
+        /// the fight respawns like after a lost fight (death penalty, healer room, full HP)
+        /// instead of being saved at 0 HP.
+        /// </summary>
+        private async Task LeaveGroupFightOnDisconnectAsync(Myria.Lib.Core.Entities.Characters.Character player)
+        {
+            var fightId = groupCombat.GetPartyId(Context.ConnectionId);
+            if (fightId is null || groupCombat.GetEncounter(fightId) is not { } encounter) return;
+
+            bool wasDead = !player.IsAlive && !encounter.IsFinished;
+            int logBefore = encounter.Log.Count;
+            encounter.RemoveCharacter(player.Name);
+            groupCombat.RemoveConn(Context.ConnectionId);
+
+            if (encounter.IsFinished)
+                groupCombat.RemoveByParty(fightId);
+            else
+                await CombatGroupClients(fightId).SendAsync("GroupCombatUpdated", BuildGroupSnapshot(encounter, logBefore));
+
+            if (wasDead) ApplyOfflineRespawn(player, deathPenalty: true);
+        }
+
+        // Respawn without a connection (the player is going offline): same rules as
+        // RespawnCharacterAsync, minus the room-group/presence messages.
+        private static void ApplyOfflineRespawn(Myria.Lib.Core.Entities.Characters.Character player, bool deathPenalty)
+        {
+            if (deathPenalty) player.ApplyDeathXpPenalty();
+            var room = RoomService.AllRooms.FirstOrDefault(r => r.Id == (player.LastHealerRoomId ?? 1))
+                       ?? RoomService.AllRooms.FirstOrDefault();
+            player.Heal(int.MaxValue);
+            player.RestoreMana(int.MaxValue);
+            if (room is null) return;
+            player.CurrentRoomId = room.Id;
+            player.CurrentRoom   = room;
         }
 
         // ── Session ───────────────────────────────────────────────────────────
@@ -332,6 +394,9 @@ namespace Myria.Server.ClassicRealm.Hubs
 
                 var player = await repo.LoadAsync(username, characterName);
                 if (player == null) return false;
+                // Saved dead (a disconnect mid party fight used to save at 0 HP): wake up at the
+                // healer instead - dead characters can't move, gather or use items.
+                if (!player.IsAlive) ApplyOfflineRespawn(player, deathPenalty: false);
 
                 session.Remove(Context.ConnectionId);
                 if (!session.TryAdd(Context.ConnectionId, player)) return false;
@@ -651,6 +716,10 @@ namespace Myria.Server.ClassicRealm.Hubs
                 var fromRoom = RoomService.AllRooms.FirstOrDefault(r => r.Id == player.CurrentRoomId);
                 if (!placement)
                 {
+                    // No walking away from a running fight (the client flees via AbandonCombat
+                    // first, which SignalR runs before this call) or while dead.
+                    if (InCombatOrDead(player)) return false;
+
                     if (viaExit && (fromRoom is null || !fromRoom.ExitIds.ContainsValue(roomId)))
                     {
                         logger.LogWarning("{Character} tried to move from room {From} to {To} without an exit",
@@ -814,7 +883,7 @@ namespace Myria.Server.ClassicRealm.Hubs
             if (presence.GetRoom(Context.ConnectionId) != roomId)
                 return new GatherActionResult(false, "wrong_room", null, 0, 0, null);
 
-            if (session.GetEncounter(Context.ConnectionId) != null)
+            if (InCombatOrDead(player))   // solo fights only were checked; party fights and death weren't
                 return new GatherActionResult(false, "in_combat", null, 0, 0, null);
 
             var room = RoomService.AllRooms.FirstOrDefault(r => r.Id == roomId);
@@ -1082,6 +1151,11 @@ namespace Myria.Server.ClassicRealm.Hubs
             if (!NpcService.TryGet(npcId, out var npc) || npc == null)
                 return new NpcShopBuyResult(false, "invalid_npc", 0, 0);
 
+            // The trader must actually be here: any trader id used to work from anywhere (and a
+            // general trader outside a city then offered every equipment shop's stock).
+            if (!CharacterRoomHasNpc(npc.Id))
+                return new NpcShopBuyResult(false, "invalid_npc", 0, 0);
+
             if (!NpcService.GetEffectiveShopItemNames(npc, player.CurrentRoom).Contains(itemId, StringComparer.OrdinalIgnoreCase))
                 return new NpcShopBuyResult(false, "item_not_sold", 0, 0);
 
@@ -1136,6 +1210,11 @@ namespace Myria.Server.ClassicRealm.Hubs
 
             var player = session.Get(Context.ConnectionId);
             if (player == null) return new NpcSellResult(false, "no_session", 0, 0);
+
+            // Selling needs a shop NPC in the room (the call carries no NPC id); it used to work
+            // anywhere, e.g. straight from a dungeon.
+            if (!CharacterRoomHasShopNpc())
+                return new NpcSellResult(false, "no_shop_here", 0, 0);
 
             using var held = await locks.AcquireAsync(player.Name);
             var invItem = player.Inventory.Items.FirstOrDefault(i => i.Id == itemId);
@@ -1254,6 +1333,8 @@ namespace Myria.Server.ClassicRealm.Hubs
                 // only ever went up, so items sold or used up after the counter was full still counted.
                 QuestManager.UpdateItemProgress(player);
                 if (!QuestManager.ObjectivesMet(active)) return false;
+                // GrantRewards drops what doesn't fit; refuse the hand-in instead of losing it.
+                if (!active.CanReceiveRewards(player)) return false;
 
                 if (active.IsDynamic)
                 {
@@ -1351,6 +1432,7 @@ namespace Myria.Server.ClassicRealm.Hubs
         {
             var player = session.Get(Context.ConnectionId);
             if (player == null) return new EquipItemResult(false, "Not connected to a game session.");
+            if (InCombatOrDead(player)) return new EquipItemResult(false, "Not possible during a fight.");
             using var held = await locks.AcquireAsync(player.Name);
 
             bool ok = player.Inventory.SwapEquipment(itemId, player, out var reason);
@@ -1370,6 +1452,7 @@ namespace Myria.Server.ClassicRealm.Hubs
         {
             var player = session.Get(Context.ConnectionId);
             if (player == null) return new EquipItemResult(false, "Not connected to a game session.");
+            if (InCombatOrDead(player)) return new EquipItemResult(false, "Not possible during a fight.");
             using var held = await locks.AcquireAsync(player.Name);
 
             var item = player.Inventory.FindEquipment(itemId, upgradeLevel, craftQuality);
@@ -1396,6 +1479,7 @@ namespace Myria.Server.ClassicRealm.Hubs
         {
             var player = session.Get(Context.ConnectionId);
             if (player == null) return false;
+            if (InCombatOrDead(player)) return false;
             using var held = await locks.AcquireAsync(player.Name);
 
             // any slot key (Weapon, OffHand, ..., Ring1-Ring6, Accessory, Tool:Ore, ...)
@@ -1407,10 +1491,21 @@ namespace Myria.Server.ClassicRealm.Hubs
             return true;
         }
 
+        /// <summary>
+        /// True while this connection is in a solo or party fight, or its character is dead.
+        /// Out-of-fight actions (potions, gear swaps, moving, gathering) used to work mid-fight:
+        /// free full heals between turns, and a dead party member could drink a potion and rejoin.
+        /// </summary>
+        private bool InCombatOrDead(Myria.Lib.Core.Entities.Characters.Character player) =>
+            !player.IsAlive
+            || session.GetEncounter(Context.ConnectionId) is not null
+            || groupCombat.GetPartyId(Context.ConnectionId) is not null;
+
         public async Task<bool> UseItem(string itemId)
         {
             var player = session.Get(Context.ConnectionId);
             if (player == null) return false;
+            if (InCombatOrDead(player)) return false;
             using var held = await locks.AcquireAsync(player.Name);
             bool used = player.Inventory.UseItem(itemId, player);
             // Covers both the consumed item leaving the inventory and any HP/MP a healing potion
@@ -1498,9 +1593,18 @@ namespace Myria.Server.ClassicRealm.Hubs
             var fightId = groupCombat.GetPartyId(Context.ConnectionId);
             if (fightId is not null && groupCombat.GetEncounter(fightId) is { } encounter)
             {
+                // A member who already died in this fight must not walk away at 0 HP without the
+                // death penalty - fleeing used to skip the respawn entirely.
+                using var held = await LockFightersAsync(encounter);   // no flee in the middle of a turn
+                var fleeing  = session.Get(Context.ConnectionId);
+                bool wasDead = fleeing is not null && !fleeing.IsAlive && !encounter.IsFinished;
+
                 int logBefore = encounter.Log.Count;
                 encounter.RemoveCharacter(DisplayName());
                 groupCombat.RemoveConn(Context.ConnectionId);
+
+                if (wasDead)
+                    await RespawnCharacterAsync(fleeing!, Context.ConnectionId);
 
                 if (encounter.IsFinished)
                 {
@@ -1839,6 +1943,10 @@ namespace Myria.Server.ClassicRealm.Hubs
             if (encounter is null)
                 return EmptyGroupSnapshot();
 
+            // Loot goes into fighters' inventories - possibly another player's - and used to do so
+            // without their locks, racing shop/trade code that checked space under the lock.
+            using var held = await LockFightersAsync(encounter);
+
             int logBefore = encounter.Log.Count;
             string turnBefore = encounter.CurrentTurnCharacterName;
             bool ok = encounter.CharacterAttack(DisplayName(), targetMonsterIndex);
@@ -1860,6 +1968,8 @@ namespace Myria.Server.ClassicRealm.Hubs
 
             var skill = ResolveCastableSkill(player, skillId);
             if (skill is null) return EmptyGroupSnapshot();
+
+            using var held = await LockFightersAsync(encounter);   // see GroupCharacterAttack
 
             int logBefore = encounter.Log.Count;
             string turnBefore = encounter.CurrentTurnCharacterName;
@@ -3175,6 +3285,27 @@ namespace Myria.Server.ClassicRealm.Hubs
                 return;
             }
 
+            long fee = state.Remote
+                ? (long)Math.Round(totalCost * PlayerShopService.RemoteSaleFeeRate, MidpointRounding.AwayFromZero)
+                : 0;
+            long payout = totalCost - fee;
+
+            // The seller must be online with a live session and able to hold the payout BEFORE the
+            // buyer pays: the payout used to be TryAdd-ed with the result ignored, so a nearly full
+            // purse (or a seller who had just gone offline) destroyed the buyer's gold.
+            var sellerConn = presence.GetConnectionByName(ownerName);
+            var seller     = sellerConn is not null ? session.Get(sellerConn) : null;
+            if (seller is null || sellerConn is null)
+            {
+                await Clients.Caller.SendAsync("ShopBuyResult", false, "shop_closed", itemId, 0, 0L);
+                return;
+            }
+            if (!seller.Money.CanHold(payout))
+            {
+                await Clients.Caller.SendAsync("ShopBuyResult", false, "seller_full", itemId, 0, 0L);
+                return;
+            }
+
             // Pay first; the result counts (it used to be ignored). Refund if the stock is gone.
             if (!buyer.Money.TrySpend(totalCost))
             {
@@ -3202,28 +3333,16 @@ namespace Myria.Server.ClassicRealm.Hubs
 
             newItem.StackSize = qty;
             buyer.Inventory.AddItem(newItem, buyer);   // space checked above, under the lock
-
-            long fee = state.Remote
-                ? (long)Math.Round(totalCost * PlayerShopService.RemoteSaleFeeRate, MidpointRounding.AwayFromZero)
-                : 0;
-            long payout = totalCost - fee;
-
-            // The seller is guaranteed online here (ValidatePurchaseAsync required state.Visible,
-            // which requires it) - GetConnectionByName not resolving would only mean a race with
-            // a near-simultaneous disconnect, in which case the payout is simply not delivered
-            // rather than queued/escrowed. An accepted gap at this scale, same trade-off already
-            // made elsewhere in this codebase (see AuthService.DeleteAccountAsync's remarks).
-            var sellerConn = presence.GetConnectionByName(ownerName);
-            var seller      = sellerConn is not null ? session.Get(sellerConn) : null;
-            seller?.Money.TryAdd(payout);
+            seller.Money.TryAdd(payout);               // capacity checked above, under the lock
 
             // Stock is already sold in the database - both characters must be saved now (A06 F6).
-            if (seller is not null && sellerConn is not null)
-                await SaveLiveCharactersAsync((buyer, Context.ConnectionId), (seller, sellerConn));
-            else
-                await SaveLiveCharactersAsync((buyer, Context.ConnectionId));
-            if (sellerConn is not null)
-                await Clients.Client(sellerConn).SendAsync("ShopSale", buyerName, itemId, qty, totalCost, fee);
+            // The seller's session can't disappear meanwhile: its disconnect takes the same lock.
+            await SaveLiveCharactersAsync((buyer, Context.ConnectionId), (seller, sellerConn));
+
+            // Neither client was told about the new item / gold - both only saw it after a relog.
+            await NotifyCharacterUpdate(buyer, inventory: true, money: true);
+            await NotifyCharacterUpdateFor(sellerConn, seller, money: true);
+            await Clients.Client(sellerConn).SendAsync("ShopSale", buyerName, itemId, qty, totalCost, fee);
 
             logger.LogInformation("{Buyer} bought {Qty}x {Item} from {Seller} for {Cost} gold (fee {Fee})",
                 buyerName, qty, itemId, ownerName, totalCost, fee);
@@ -3541,12 +3660,19 @@ namespace Myria.Server.ClassicRealm.Hubs
                 .Select(e => new CombatLogMessage(e.Key, e.Args.Select(a => a?.ToString() ?? "").ToArray()))
                 .ToList());
 
+        // Locks every character in a party fight (sorted, so no deadlock with other lock users).
+        private Task<IDisposable> LockFightersAsync(GroupCombatEncounter encounter) =>
+            locks.AcquireAsync(encounter.Characters.Select(c => c.Name).ToArray());
+
         private async Task<CombatTurnResult> RunCombatAction(Action<CombatEncounter> action)
         {
             var player   = session.Get(Context.ConnectionId);
             var encounter = session.GetEncounter(Context.ConnectionId);
             if (player == null || encounter == null || !player.IsAlive)
                 return EmptyCombatTurn();
+
+            // Loot and XP change the inventory/character: same lock as every other mutation.
+            using var held = await locks.AcquireAsync(player.Name);
 
             int logBefore = encounter.Log.Count;
             action(encounter);
@@ -3831,6 +3957,15 @@ namespace Myria.Server.ClassicRealm.Hubs
         /// out). Without a loaded world state everything is available.</summary>
         private bool IsMonsterAvailable(int roomId, int monsterId) =>
             world.State?.IsMonsterAvailable(roomId, monsterId) ?? true;
+
+        private bool CharacterRoomHasShopNpc()
+        {
+            var roomId = presence.GetRoom(Context.ConnectionId);
+            var room = roomId is null ? null : RoomService.AllRooms.FirstOrDefault(r => r.Id == roomId.Value);
+            return room is not null && room.Npcs.Any(id =>
+                NpcService.TryGet(id, out var n) && n is not null &&
+                n.Services.Any(svc => svc.StartsWith("shop_", StringComparison.OrdinalIgnoreCase)));
+        }
 
         private bool CharacterRoomHasNpc(string npcId)
         {
