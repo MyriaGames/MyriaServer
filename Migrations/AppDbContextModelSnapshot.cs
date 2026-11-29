@@ -77,31 +77,11 @@ namespace Myria.Server.ClassicRealm.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
-                    b.Property<float>("AccessoryCraftQuality")
-                        .HasColumnType("REAL");
-
-                    b.Property<string>("AccessoryItemId")
-                        .HasMaxLength(100)
-                        .HasColumnType("TEXT");
-
-                    b.Property<int>("AccessoryUpgradeLevel")
-                        .HasColumnType("INTEGER");
-
                     b.Property<string>("ActiveJobId")
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("AdventurersGuildMember")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<float>("ArmorCraftQuality")
-                        .HasColumnType("REAL");
-
-                    b.Property<string>("ArmorItemId")
-                        .HasMaxLength(100)
-                        .HasColumnType("TEXT");
-
-                    b.Property<int>("ArmorUpgradeLevel")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("BanReason")
@@ -124,6 +104,9 @@ namespace Myria.Server.ClassicRealm.Migrations
 
                     b.Property<int>("CurrentRoomId")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("EquipmentJson")
+                        .HasColumnType("TEXT");
 
                     b.Property<long>("ExpForNextLvl")
                         .HasColumnType("INTEGER");
@@ -234,16 +217,6 @@ namespace Myria.Server.ClassicRealm.Migrations
                         .IsRequired()
                         .HasMaxLength(50)
                         .HasColumnType("TEXT");
-
-                    b.Property<float>("WeaponCraftQuality")
-                        .HasColumnType("REAL");
-
-                    b.Property<string>("WeaponItemId")
-                        .HasMaxLength(100)
-                        .HasColumnType("TEXT");
-
-                    b.Property<int>("WeaponUpgradeLevel")
-                        .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
 

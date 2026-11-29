@@ -63,10 +63,8 @@ namespace Myria.Server.ClassicRealm.Models.Dto
         [Range(1, int.MaxValue)]
         public int StatBaseMana   { get; set; } = 30;
 
-        // ── Equipment ────────────────────────────────────────────────────────────
-        public string? WeaponItemId    { get; set; }
-        public string? ArmorItemId     { get; set; }
-        public string? AccessoryItemId { get; set; }
+        // ── Equipment (informational: the server keeps its own) ──────────────────
+        public List<Myria.Lib.Core.Models.Dto.EquippedPiece>? Equipment { get; set; }
 
         // ── Money ────────────────────────────────────────────────────────────────
         // MoneyBag.Capacity defaults to 300_000 and there is currently no feature anywhere in

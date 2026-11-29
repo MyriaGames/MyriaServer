@@ -582,10 +582,7 @@ namespace Myria.Server.ClassicRealm.Hubs
                 questProgress ? BuildQuestProgress(player) : null,
                 jobs ? player.Jobs.Select(j => new JobProgressSnapshot(j.JobId, j.SkillXp, j.KnowledgeXp, j.FameXp)).ToList() : null,
                 runes ? player.KnownRunes.Select(r => new RuneSnapshot(r.Id, r.BaseRuneId, new List<string>(r.AddedWordIds))).ToList() : null,
-                equipment ? new EquippedSnapshot(player.WeaponSlot?.Id, player.ArmorSlot?.Id, player.AccessorySlot?.Id,
-                    player.WeaponSlot?.UpgradeLevel ?? 0, player.WeaponSlot?.CraftQuality ?? 1f,
-                    player.ArmorSlot?.UpgradeLevel ?? 0, player.ArmorSlot?.CraftQuality ?? 1f,
-                    player.AccessorySlot?.UpgradeLevel ?? 0, player.AccessorySlot?.CraftQuality ?? 1f) : null,
+                equipment ? EquippedSnapshot.Of(player) : null,
                 skillProgress ? player.SkillProgress.Select(sp => new SkillProgressSnapshot(
                     sp.SkillId, sp.UsageCount, sp.Level, sp.UnspentPoints, new List<string>(sp.PurchasedUpgradeIds))).ToList() : null,
                 pvpStats ? new PvpStatsSnapshot(player.PvpRating, player.PvpCurrency, player.PvpWins, player.PvpLosses) : null,
@@ -1381,30 +1378,31 @@ namespace Myria.Server.ClassicRealm.Hubs
             return new EquipItemResult(ok, reason);
         }
 
+        /// <summary><see cref="EquipItemInstance"/> into a chosen slot (v0.3 revamp: e.g. which of the six
+        /// ring slots); the slot must be one the item fits.</summary>
+        public async Task<EquipItemResult> EquipItemToSlot(string itemId, int upgradeLevel, float craftQuality, string slotKey)
+        {
+            var player = session.Get(Context.ConnectionId);
+            if (player == null) return new EquipItemResult(false, "Not connected to a game session.");
+            using var held = await locks.AcquireAsync(player.Name);
+
+            var item = player.Inventory.FindEquipment(itemId, upgradeLevel, craftQuality);
+            bool ok = player.Inventory.SwapEquipment(item, player, slotKey, out var reason);
+            if (ok) await NotifyCharacterUpdate(player, inventory: true, equipment: true);
+            return new EquipItemResult(ok, reason);
+        }
+
         public async Task<bool> UnequipItem(string slotType)
         {
             var player = session.Get(Context.ConnectionId);
             if (player == null) return false;
             using var held = await locks.AcquireAsync(player.Name);
 
-            EquipmentItem? item = slotType switch
-            {
-                "Weapon"    => player.WeaponSlot,
-                "Armor"     => player.ArmorSlot,
-                "Accessory" => player.AccessorySlot,
-                _           => null
-            };
-            if (item == null) return false;
-
-            if (!player.Inventory.AddItem(item, player, "unequip"))
+            // any slot key (Weapon, OffHand, ..., Ring1-Ring6, Accessory, Tool:Ore, ...)
+            if (!Myria.Lib.Core.Systems.Enums.EquipmentType.AllSlots.Contains(slotType, StringComparer.OrdinalIgnoreCase))
                 return false;
-
-            switch (slotType)
-            {
-                case "Weapon":    player.WeaponSlot    = null; break;
-                case "Armor":     player.ArmorSlot     = null; break;
-                case "Accessory": player.AccessorySlot = null; break;
-            }
+            if (!player.Inventory.UnequipSlot(slotType, player))
+                return false;
             await NotifyCharacterUpdate(player, inventory: true, equipment: true);
             return true;
         }

@@ -105,9 +105,9 @@ namespace Myria.Server.ClassicRealm.Controllers
                 StatEnduranceBonus    = c.StatEnduranceBonus,
                 StatIntelligenceBonus = c.StatIntelligenceBonus,
                 StatSpiritBonus       = c.StatSpiritBonus,
-                Weapon                = ToDto(c.WeaponItemId),
-                Armor                 = ToDto(c.ArmorItemId),
-                Accessory             = ToDto(c.AccessoryItemId)
+                Weapon                = ToDto(Repositories.EquipmentStore.ItemIn(c.EquipmentJson, Myria.Lib.Core.Systems.Enums.EquipmentType.Weapon)),
+                Armor                 = ToDto(Repositories.EquipmentStore.ItemIn(c.EquipmentJson, Myria.Lib.Core.Systems.Enums.EquipmentType.Armor)),
+                Accessory             = ToDto(Repositories.EquipmentStore.ItemIn(c.EquipmentJson, Myria.Lib.Core.Systems.Enums.EquipmentType.Accessory))
             };
 
             return Ok(resp);

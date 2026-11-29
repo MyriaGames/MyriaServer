@@ -181,13 +181,8 @@ namespace Myria.Server.ClassicRealm.Repositories
                     character.Inventory.Items.Add(item);
             }
 
-            // Equipment
-            if (!string.IsNullOrEmpty(c.WeaponItemId))
-                character.WeaponSlot = ItemFactory.CreateItem(c.WeaponItemId, 1, c.WeaponUpgradeLevel, c.WeaponCraftQuality) as EquipmentItem;
-            if (!string.IsNullOrEmpty(c.ArmorItemId))
-                character.ArmorSlot = ItemFactory.CreateItem(c.ArmorItemId, 1, c.ArmorUpgradeLevel, c.ArmorCraftQuality) as EquipmentItem;
-            if (!string.IsNullOrEmpty(c.AccessoryItemId))
-                character.AccessorySlot = ItemFactory.CreateItem(c.AccessoryItemId, 1, c.AccessoryUpgradeLevel, c.AccessoryCraftQuality) as EquipmentItem;
+            // Equipment (every slot)
+            character.ApplySyncedEquipment(new Myria.Lib.Core.Models.Dto.EquippedSnapshot(EquipmentStore.Read(c.EquipmentJson)));
 
             // Active Quests
             character.ActiveQuests.Clear();
@@ -339,15 +334,7 @@ namespace Myria.Server.ClassicRealm.Repositories
             record.StatUnusedPoints         = character.Stats.UnusedPoints;
             record.StatBaseHealth           = character.Stats.BaseHealth;
             record.StatBaseMana             = character.Stats.BaseMana;
-            record.WeaponItemId             = character.WeaponSlot?.Id;
-            record.ArmorItemId              = character.ArmorSlot?.Id;
-            record.AccessoryItemId          = character.AccessorySlot?.Id;
-            record.WeaponUpgradeLevel       = character.WeaponSlot?.UpgradeLevel ?? 0;
-            record.WeaponCraftQuality       = character.WeaponSlot?.CraftQuality ?? 1f;
-            record.ArmorUpgradeLevel        = character.ArmorSlot?.UpgradeLevel ?? 0;
-            record.ArmorCraftQuality        = character.ArmorSlot?.CraftQuality ?? 1f;
-            record.AccessoryUpgradeLevel    = character.AccessorySlot?.UpgradeLevel ?? 0;
-            record.AccessoryCraftQuality    = character.AccessorySlot?.CraftQuality ?? 1f;
+            record.EquipmentJson            = EquipmentStore.Write(Myria.Lib.Core.Models.Dto.EquippedSnapshot.Of(character).Pieces);
             record.MoneyBronze              = character.Money.Balance.BronzeTotal;
             record.MoneyCapacity            = character.Money.Capacity;
             record.InventoryPages           = character.Inventory.Pages;

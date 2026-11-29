@@ -43,16 +43,8 @@ namespace Myria.Server.ClassicRealm.Models.Dto
         public int StatBaseHealth { get; set; }
         public int StatBaseMana   { get; set; }
 
-        // ── Equipment ────────────────────────────────────────────────────────────
-        public string? WeaponItemId    { get; set; }
-        public string? ArmorItemId     { get; set; }
-        public string? AccessoryItemId { get; set; }
-        public int     WeaponUpgradeLevel    { get; set; }
-        public float   WeaponCraftQuality    { get; set; } = 1f;
-        public int     ArmorUpgradeLevel     { get; set; }
-        public float   ArmorCraftQuality     { get; set; } = 1f;
-        public int     AccessoryUpgradeLevel { get; set; }
-        public float   AccessoryCraftQuality { get; set; } = 1f;
+        // ── Equipment (every occupied slot, v0.3 revamp) ─────────────────────────
+        public List<Myria.Lib.Core.Models.Dto.EquippedPiece> Equipment { get; set; } = new();
 
         // ── Money ────────────────────────────────────────────────────────────────
         public long MoneyBronze   { get; set; }
