@@ -130,4 +130,18 @@ public class CharacterSaveAuthorityTests : IDisposable
 
         Assert.IsType<ConflictObjectResult>(await Controller().Save(Cheating("Alicia")));
     }
+
+    // User decision 2026-11-29: accented names are allowed, but one that only differs from an existing
+    // name in accents or case ("Émile" vs "emile") is taken - also across accounts.
+    [Fact]
+    public async Task AccentedName_IsAllowed_ButItsAccentAndCaseVariantsAreTaken()
+    {
+        Assert.IsType<OkResult>(await Controller("alice").Save(new SaveCharacterRequest { Name = "Émile", Race = "Myralu", Class = "Fighter", RaceSelected = true }));
+        Assert.Equal("EMILE", Row("Émile").NameKey);
+
+        Assert.IsType<ConflictObjectResult>(await Controller("bob").Save(new SaveCharacterRequest { Name = "emile", Race = "Myralu", Class = "Fighter", RaceSelected = true }));
+        Assert.IsType<ConflictObjectResult>(await Controller("bob").Save(new SaveCharacterRequest { Name = "ÉMILE", Race = "Myralu", Class = "Fighter", RaceSelected = true }));
+        Assert.IsType<ConflictObjectResult>(await Controller("alice").Save(new SaveCharacterRequest { Name = "Èmîle", Race = "Myralu", Class = "Fighter", RaceSelected = true }));
+    }
+
 }

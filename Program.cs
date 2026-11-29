@@ -283,6 +283,11 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     db.Database.Migrate();
+
+    // Characters from before NameKey existed get theirs now (NameKey can't be computed in SQL).
+    var unkeyed = db.Characters.Where(c => c.NameKey == null).ToList();
+    foreach (var c in unkeyed) c.NameKey = Myria.Server.Realm.Services.NameKey.For(c.Name);
+    if (unkeyed.Count > 0) db.SaveChanges();
 }
 await app.Services.GetRequiredService<SessionRevocationService>().LoadAsync();
 

@@ -253,9 +253,11 @@ namespace Myria.Server.Realm.Controllers
             var exists = await db.Characters.AnyAsync(c => c.UserId == user && c.Name == req.Name);
             if (!exists)
             {
-                // Character.Name is a global unique constraint (see AppDbContext) - check first so a
-                // name collision with another account returns a friendly Conflict.
-                if (await db.Characters.AnyAsync(c => c.Name == req.Name))
+                // Character.Name/NameKey are global unique constraints (see AppDbContext) - check first
+                // so a collision with another account returns a friendly Conflict. A name that only
+                // differs in accents or case ("Émile" vs "emile") counts as taken.
+                var key = NameKey.For(req.Name);
+                if (await db.Characters.AnyAsync(c => c.Name == req.Name || c.NameKey == key))
                     return Conflict(new { message = "That character name is already taken." });
 
                 // Per-account-per-realm cap (UserAccount.MaxCharacters = the selection page's 5 slots).

@@ -9,10 +9,9 @@ namespace Myria.Server.Realm.Models.Dto
         // locally-constructed save-file path on the client (see Myria.Lib's SafeFileName), so
         // rejecting path-traversal/invalid-filename characters here (rather than relying on the
         // client to sanitize) removes the actual root cause instead of just the symptom.
-        // ASCII only (user decision 2026-11-29): with Unicode letters, names differing only in
-        // non-ASCII case ("Émile"/"émile") passed the unique check (SQLite NOCASE folds ASCII only)
-        // but were treated as the same name everywhere the server compares OrdinalIgnoreCase.
-        [Required, MaxLength(50), RegularExpression(@"^[A-Za-z0-9_-]+$")]
+        // Unicode letters are allowed; whether a name is taken is decided on its NameKey (accents
+        // removed, case folded), so "Émile" and "emile" can't both exist.
+        [Required, MaxLength(50), RegularExpression(@"^[\p{L}\p{N}_-]+$")]
         public string Name { get; set; } = string.Empty;
 
         // ── Core progression ─────────────────────────────────────────────────────
