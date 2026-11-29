@@ -265,7 +265,8 @@ namespace Myria.Server.Realm.Data
             {
                 e.HasOne(i => i.PlayerShop).WithMany(s => s.Items)
                     .HasForeignKey(i => i.PlayerShopId).OnDelete(DeleteBehavior.Cascade);
-                e.HasIndex(i => new { i.PlayerShopId, i.ItemId }).IsUnique();
+                e.HasIndex(i => new { i.PlayerShopId, i.ItemId, i.UpgradeLevel, i.CraftQuality }).IsUnique();
+                e.Property(i => i.CraftQuality).HasDefaultValue(1f);
 
                 // Reusing Quantity itself as the optimistic-concurrency token (rather than adding
                 // a dedicated RowVersion column + migration) is enough for PlayerShopService.

@@ -40,5 +40,14 @@ namespace Myria.Server.Realm.Models
         public int Quantity { get; set; }
 
         public long? Price { get; set; }
+
+        // Which piece this row holds (equipment only; 0 / 1 otherwise). Rows used to store only the
+        // item id, so an upgraded or high-quality piece came out of a shop as a plain +0 one (MONO-009).
+        // Pieces of one id with different upgrade state are separate rows.
+        public int UpgradeLevel { get; set; }
+        public float CraftQuality { get; set; } = 1f;
+
+        public bool Is(string itemId, int upgradeLevel, float craftQuality) =>
+            ItemId == itemId && UpgradeLevel == upgradeLevel && Math.Abs(CraftQuality - craftQuality) < 0.0005f;
     }
 }

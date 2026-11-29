@@ -1,6 +1,12 @@
 namespace Myria.Server.Realm.Services
 {
-    public record TradeItem(string ItemId, string Name, int Quantity);
+    // UpgradeLevel/CraftQuality identify the exact equipment piece offered (0 / 1 for anything else):
+    // trades used to hand the receiver a fresh +0 copy of the item id (MONO-009).
+    public record TradeItem(string ItemId, string Name, int Quantity, int UpgradeLevel = 0, float CraftQuality = 1f)
+    {
+        public bool IsSame(string itemId, int upgradeLevel, float craftQuality) =>
+            ItemId == itemId && UpgradeLevel == upgradeLevel && Math.Abs(CraftQuality - craftQuality) < 0.0005f;
+    }
 
     public record TradeSnapshot(
         List<TradeItem> MyItems,
@@ -97,6 +103,17 @@ namespace Myria.Server.Realm.Services
             => _byConn.TryGetValue(connId, out var s) ? s : null;
 
         // Returns snapshot from the perspective of the caller's connection.
+        /// <summary>The caller's current offers (empty if not trading).</summary>
+        public List<TradeItem> MyOffers(string connId)
+        {
+            lock (_lock)
+            {
+                var s = Get(connId);
+                if (s is null) return new();
+                return new List<TradeItem>(s.ConnA == connId ? s.OffersA : s.OffersB);
+            }
+        }
+
         public TradeSnapshot? Snapshot(string connId)
         {
             lock (_lock)
@@ -125,18 +142,19 @@ namespace Myria.Server.Realm.Services
         }
 
         // Adds or merges an item into the caller's offer. Resets both ready flags.
-        public bool AddItem(string connId, string itemId, string name, int quantity)
+        public bool AddItem(string connId, string itemId, string name, int quantity,
+            int upgradeLevel = 0, float craftQuality = 1f)
         {
             lock (_lock)
             {
                 var s = Get(connId);
                 if (s is null || quantity <= 0) return false;
                 var offers = s.ConnA == connId ? s.OffersA : s.OffersB;
-                var existing = offers.FirstOrDefault(o => o.ItemId == itemId);
+                var existing = offers.FirstOrDefault(o => o.IsSame(itemId, upgradeLevel, craftQuality));
                 if (existing is not null)
                     offers[offers.IndexOf(existing)] = existing with { Quantity = existing.Quantity + quantity };
                 else
-                    offers.Add(new TradeItem(itemId, name, quantity));
+                    offers.Add(new TradeItem(itemId, name, quantity, upgradeLevel, craftQuality));
                 s.ReadyA = false;
                 s.ReadyB = false;
                 return true;
@@ -144,14 +162,16 @@ namespace Myria.Server.Realm.Services
         }
 
         // Removes an item from the caller's offer. Resets both ready flags.
-        public bool RemoveItem(string connId, string itemId)
+        public bool RemoveItem(string connId, string itemId, int? upgradeLevel = null, float? craftQuality = null)
         {
             lock (_lock)
             {
                 var s = Get(connId);
                 if (s is null) return false;
                 var offers = s.ConnA == connId ? s.OffersA : s.OffersB;
-                var item = offers.FirstOrDefault(o => o.ItemId == itemId);
+                var item = upgradeLevel is null
+                    ? offers.FirstOrDefault(o => o.ItemId == itemId)
+                    : offers.FirstOrDefault(o => o.IsSame(itemId, upgradeLevel.Value, craftQuality ?? 1f));
                 if (item is null) return false;
                 offers.Remove(item);
                 s.ReadyA = false;

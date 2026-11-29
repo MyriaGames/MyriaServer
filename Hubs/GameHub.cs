@@ -2121,15 +2121,44 @@ namespace Myria.Server.Realm.Hubs
             await Clients.Caller.SendAsync("TradeStarted", proposerName);
         }
 
+        /// <summary>Offers an item by id (clients before 0.2.29). For equipment this picks a piece
+        /// that isn't offered yet and offers exactly that one (its upgrade level and quality).</summary>
         public async Task AddTradeItem(string itemId, int quantity)
         {
             var player = session.Get(Context.ConnectionId);
             if (player is null) return;
 
             var item = player.Inventory.Items.FirstOrDefault(i => i.Id == itemId);
-            if (item is null || item.StackSize < quantity) return;
+            if (item is null) return;
+            if (item is EquipmentItem)
+            {
+                var offered = trade.MyOffers(Context.ConnectionId);
+                var piece = player.Inventory.Items.OfType<EquipmentItem>()
+                    .Where(e => e.Id == itemId)
+                    .FirstOrDefault(e => CountOwned(player, itemId, e.UpgradeLevel, e.CraftQuality)
+                        > offered.Where(o => o.IsSame(itemId, e.UpgradeLevel, e.CraftQuality)).Sum(o => o.Quantity));
+                if (piece is null) return;
+                await AddTradeItemInstance(itemId, quantity, piece.UpgradeLevel, piece.CraftQuality);
+                return;
+            }
+            await AddTradeItemInstance(itemId, quantity, 0, 1f);
+        }
 
-            if (!trade.AddItem(Context.ConnectionId, itemId, item.Name, quantity)) return;
+        /// <summary>Offers exactly this piece: same id, upgrade level and craft quality.</summary>
+        public async Task AddTradeItemInstance(string itemId, int quantity, int upgradeLevel, float craftQuality)
+        {
+            var player = session.Get(Context.ConnectionId);
+            if (player is null || quantity <= 0) return;
+
+            var item = player.Inventory.Items.FirstOrDefault(i => i.Id == itemId);
+            if (item is null) return;
+            if (item is not EquipmentItem) { upgradeLevel = 0; craftQuality = 1f; }
+
+            long alreadyOffered = trade.MyOffers(Context.ConnectionId)
+                .Where(o => o.IsSame(itemId, upgradeLevel, craftQuality)).Sum(o => (long)o.Quantity);
+            if (CountOwned(player, itemId, upgradeLevel, craftQuality) < alreadyOffered + quantity) return;
+
+            if (!trade.AddItem(Context.ConnectionId, itemId, item.Name, quantity, upgradeLevel, craftQuality)) return;
 
             await BroadcastTradeSnapshot();
         }
@@ -2139,6 +2168,21 @@ namespace Myria.Server.Realm.Hubs
             if (!trade.RemoveItem(Context.ConnectionId, itemId)) return;
             await BroadcastTradeSnapshot();
         }
+
+        public async Task RemoveTradeItemInstance(string itemId, int upgradeLevel, float craftQuality)
+        {
+            if (!trade.RemoveItem(Context.ConnectionId, itemId, upgradeLevel, craftQuality)) return;
+            await BroadcastTradeSnapshot();
+        }
+
+        // Equipment matches only pieces with this exact upgrade level and quality; anything else by id.
+        private static bool MatchesOffer(Item i, string itemId, int upgradeLevel, float craftQuality) =>
+            i.Id == itemId && (i is not EquipmentItem e ||
+                (e.UpgradeLevel == upgradeLevel && Math.Abs(e.CraftQuality - craftQuality) < 0.0005f));
+
+        private static long CountOwned(Myria.Lib.Core.Entities.Characters.Character c, string itemId,
+            int upgradeLevel, float craftQuality) =>
+            c.Inventory.Items.Where(i => MatchesOffer(i, itemId, upgradeLevel, craftQuality)).Sum(i => (long)i.StackSize);
 
         public async Task SetTradeGold(long amount)
         {
@@ -2213,7 +2257,7 @@ namespace Myria.Server.Realm.Hubs
         {
             static bool Owns(Myria.Lib.Core.Entities.Characters.Character c, List<TradeItem> items) =>
                 items.All(o => o.Quantity > 0 &&
-                               c.Inventory.Items.Where(i => i.Id == o.ItemId).Sum(i => (long)i.StackSize) >= o.Quantity);
+                               CountOwned(c, o.ItemId, o.UpgradeLevel, o.CraftQuality) >= o.Quantity);
 
             if (!Owns(me, snap.MyItems) || !Owns(them, snap.TheirItems)) return "item_not_available";
             if (!me.Money.CanAfford(snap.MyGold) || !them.Money.CanAfford(snap.TheirGold)) return "gold_not_available";
@@ -2299,23 +2343,32 @@ namespace Myria.Server.Realm.Hubs
             Myria.Lib.Core.Entities.Characters.Character to,
             List<TradeItem> items)
         {
+            // The pieces themselves change hands: a whole stack moves as the same object, part of a
+            // stack as a clone of it. Both keep upgrade level and craft quality - the receiver used
+            // to get ItemFactory.TryCreateItem(id), a fresh +0 copy (MONO-009).
             foreach (var offer in items)
             {
                 int remaining = offer.Quantity;
                 foreach (var stack in from.Inventory.Items
-                    .Where(i => i.Id == offer.ItemId).ToList())
+                    .Where(i => MatchesOffer(i, offer.ItemId, offer.UpgradeLevel, offer.CraftQuality)).ToList())
                 {
                     if (remaining <= 0) break;
                     int take = Math.Min(stack.StackSize, remaining);
-                    stack.StackSize -= take;
                     remaining -= take;
-                    if (stack.StackSize <= 0) from.Inventory.RemoveItem(stack);
 
-                    if (Myria.Lib.Core.Services.Builder.ItemFactory.TryCreateItem(offer.ItemId, out var copy))
+                    Item moving;
+                    if (take == stack.StackSize)
                     {
-                        copy.StackSize = take;
-                        to.Inventory.AddItem(copy, to);
+                        from.Inventory.RemoveItem(stack);
+                        moving = stack;
                     }
+                    else
+                    {
+                        stack.StackSize -= take;
+                        moving = stack.CloneOne();
+                        moving.StackSize = take;
+                    }
+                    to.Inventory.AddItem(moving, to);
                 }
             }
         }
@@ -2364,7 +2417,7 @@ namespace Myria.Server.Realm.Hubs
             if (existing is null) return;
 
             // Everything must fit, or nothing is closed - items used to vanish on a full inventory (A06 F14).
-            var stock = existing.Items.Select(s => new TradeItem(s.ItemId, s.ItemId, s.Quantity)).ToList();
+            var stock = existing.Items.Select(s => new TradeItem(s.ItemId, s.ItemId, s.Quantity, s.UpgradeLevel, s.CraftQuality)).ToList();
             if (!FitsAll(player, stock))
             {
                 await Clients.Caller.SendAsync("ShopError", "inventory_full");
@@ -2376,9 +2429,10 @@ namespace Myria.Server.Realm.Hubs
 
             foreach (var stored in stock)
             {
-                if (!Myria.Lib.Core.Services.Builder.ItemFactory.TryCreateItem(stored.ItemId, out var restored) || restored is null)
-                    continue;
-                restored.StackSize = stored.Quantity;
+                // With the stored upgrade level and quality (a +0 copy used to come back).
+                var restored = Myria.Lib.Core.Services.Builder.ItemFactory.CreateItem(
+                    stored.ItemId, stored.Quantity, stored.UpgradeLevel, stored.CraftQuality);
+                if (restored is null) continue;
                 player.Inventory.AddItem(restored, player);
             }
             await SaveLiveCharactersAsync((player, Context.ConnectionId));
@@ -2390,19 +2444,31 @@ namespace Myria.Server.Realm.Hubs
         public async Task<List<PlayerShopItemDto>> GetMyShop()
         {
             var existing = await shop.GetShopByOwnerNameAsync(DisplayName());
-            return existing?.Items.Select(i => new PlayerShopItemDto(i.ItemId, i.Quantity, i.Price)).ToList()
-                ?? new List<PlayerShopItemDto>();
+            return existing is null ? new List<PlayerShopItemDto>() : PlayerShopService.ToDtos(existing.Items);
         }
 
+        /// <summary>Deposits by id (clients before 0.2.29). Equipment: the first piece of that id,
+        /// with its upgrade level and quality.</summary>
         public async Task<bool> DepositShopItem(string itemId, int quantity)
+        {
+            var player = session.Get(Context.ConnectionId);
+            if (player?.Inventory.Items.FirstOrDefault(i => i.Id == itemId) is EquipmentItem piece)
+                return await DepositShopItemInstance(itemId, quantity, piece.UpgradeLevel, piece.CraftQuality);
+            return await DepositShopItemInstance(itemId, quantity, 0, 1f);
+        }
+
+        /// <summary>Deposits exactly these pieces (same id, upgrade level and craft quality).</summary>
+        public async Task<bool> DepositShopItemInstance(string itemId, int quantity, int upgradeLevel, float craftQuality)
         {
             if (quantity <= 0) return false;
             var player = session.Get(Context.ConnectionId);
             if (player is null) return false;
+            if (player.Inventory.Items.FirstOrDefault(i => i.Id == itemId) is not EquipmentItem)
+            { upgradeLevel = 0; craftQuality = 1f; }
 
             // Locked so a trade can't move the item away while the shop write is awaited (A06 F10).
             using var held = await locks.AcquireAsync(player.Name);
-            int owned = player.Inventory.Items.Where(i => i.Id == itemId).Sum(i => i.StackSize);
+            long owned = CountOwned(player, itemId, upgradeLevel, craftQuality);
             if (owned < quantity)
             {
                 await Clients.Caller.SendAsync("ShopError", "not_owned");
@@ -2426,7 +2492,7 @@ namespace Myria.Server.Realm.Hubs
             // failure here (e.g. storage_full) would have already removed the item with nothing
             // to show for it. DepositAsync doesn't touch the inventory itself, so this ordering
             // costs nothing.
-            var (ok, error, items) = await shop.DepositAsync(displayName, itemId, quantity);
+            var (ok, error, items) = await shop.DepositAsync(displayName, itemId, quantity, upgradeLevel, craftQuality);
             if (!ok || items is null)
             {
                 await Clients.Caller.SendAsync("ShopError", error);
@@ -2434,7 +2500,8 @@ namespace Myria.Server.Realm.Hubs
             }
 
             int remaining = quantity;
-            foreach (var stack in player.Inventory.Items.Where(i => i.Id == itemId).ToList())
+            foreach (var stack in player.Inventory.Items
+                         .Where(i => MatchesOffer(i, itemId, upgradeLevel, craftQuality)).ToList())
             {
                 if (remaining <= 0) break;
                 int take = Math.Min(remaining, stack.StackSize);
@@ -2455,7 +2522,15 @@ namespace Myria.Server.Realm.Hubs
             return true;
         }
 
+        /// <summary>Withdraws by id (clients before 0.2.29): the first stored row of that id.</summary>
         public async Task<int> WithdrawShopItem(string itemId, int quantity)
+        {
+            var row = (await shop.GetShopByOwnerNameAsync(DisplayName()))?.Items.FirstOrDefault(i => i.ItemId == itemId);
+            return await WithdrawShopItemInstance(itemId, quantity, row?.UpgradeLevel ?? 0, row?.CraftQuality ?? 1f);
+        }
+
+        /// <summary>Withdraws exactly these pieces; they come back with their upgrade level and quality.</summary>
+        public async Task<int> WithdrawShopItemInstance(string itemId, int quantity, int upgradeLevel, float craftQuality)
         {
             if (quantity <= 0) return 0;
             var player = session.Get(Context.ConnectionId);
@@ -2467,8 +2542,8 @@ namespace Myria.Server.Realm.Hubs
             if (beforeShop is null) return 0;
 
             // Check space before anything leaves storage (items used to vanish on a full inventory, A06 F14).
-            int canTake = Math.Min(quantity, beforeShop.Items.FirstOrDefault(i => i.ItemId == itemId)?.Quantity ?? 0);
-            if (canTake > 0 && !FitsAll(player, [new TradeItem(itemId, itemId, canTake)]))
+            int canTake = Math.Min(quantity, beforeShop.Items.FirstOrDefault(i => i.Is(itemId, upgradeLevel, craftQuality))?.Quantity ?? 0);
+            if (canTake > 0 && !FitsAll(player, [new TradeItem(itemId, itemId, canTake, upgradeLevel, craftQuality)]))
             {
                 await Clients.Caller.SendAsync("ShopError", "inventory_full");
                 return 0;
@@ -2480,7 +2555,7 @@ namespace Myria.Server.Realm.Hubs
                 && beforeShop.Items.SingleOrDefault(i => i.ItemId == PlayerShopService.SealItemId)
                     is { } sealItem && sealItem.Quantity <= quantity;
 
-            var (ok, error, withdrawn, items) = await shop.WithdrawAsync(displayName, itemId, quantity);
+            var (ok, error, withdrawn, items) = await shop.WithdrawAsync(displayName, itemId, quantity, upgradeLevel, craftQuality);
             if (!ok || items is null)
             {
                 await Clients.Caller.SendAsync("ShopError", error);
@@ -2488,9 +2563,8 @@ namespace Myria.Server.Realm.Hubs
             }
 
             if (withdrawn > 0 &&
-                Myria.Lib.Core.Services.Builder.ItemFactory.TryCreateItem(itemId, out var restored) && restored is not null)
+                Myria.Lib.Core.Services.Builder.ItemFactory.CreateItem(itemId, withdrawn, upgradeLevel, craftQuality) is { } restored)
             {
-                restored.StackSize = withdrawn;
                 player.Inventory.AddItem(restored, player);
             }
 
@@ -2506,14 +2580,25 @@ namespace Myria.Server.Realm.Hubs
 
         public async Task SetShopItemPrice(string itemId, long price)
         {
-            var (ok, error, items) = await shop.SetPriceAsync(DisplayName(), itemId, price);
-            if (!ok || items is null) { await Clients.Caller.SendAsync("ShopError", error); return; }
-            await Clients.Caller.SendAsync("MyShopUpdated", items);
+            var row = (await shop.GetShopByOwnerNameAsync(DisplayName()))?.Items.FirstOrDefault(i => i.ItemId == itemId);
+            await SetShopItemPriceInstance(itemId, price, row?.UpgradeLevel ?? 0, row?.CraftQuality ?? 1f);
         }
+
+        public async Task SetShopItemPriceInstance(string itemId, long price, int upgradeLevel, float craftQuality)
+            => await SetShopPriceCoreAsync(itemId, price, upgradeLevel, craftQuality);
 
         public async Task UnlistShopItem(string itemId)
         {
-            var (ok, error, items) = await shop.SetPriceAsync(DisplayName(), itemId, null);
+            var row = (await shop.GetShopByOwnerNameAsync(DisplayName()))?.Items.FirstOrDefault(i => i.ItemId == itemId);
+            await UnlistShopItemInstance(itemId, row?.UpgradeLevel ?? 0, row?.CraftQuality ?? 1f);
+        }
+
+        public async Task UnlistShopItemInstance(string itemId, int upgradeLevel, float craftQuality)
+            => await SetShopPriceCoreAsync(itemId, null, upgradeLevel, craftQuality);
+
+        private async Task SetShopPriceCoreAsync(string itemId, long? price, int upgradeLevel, float craftQuality)
+        {
+            var (ok, error, items) = await shop.SetPriceAsync(DisplayName(), itemId, price, upgradeLevel, craftQuality);
             if (!ok || items is null) { await Clients.Caller.SendAsync("ShopError", error); return; }
             await Clients.Caller.SendAsync("MyShopUpdated", items);
         }
@@ -2523,12 +2608,22 @@ namespace Myria.Server.Realm.Hubs
         public async Task<List<PlayerShopItemDto>> BrowseShop(string ownerName)
         {
             var existing = await shop.GetShopByOwnerNameAsync(ownerName);
-            return existing?.Items.Where(i => i.Price is not null)
-                .Select(i => new PlayerShopItemDto(i.ItemId, i.Quantity, i.Price)).ToList()
-                ?? new List<PlayerShopItemDto>();
+            return existing is null
+                ? new List<PlayerShopItemDto>()
+                : PlayerShopService.ToDtos(existing.Items.Where(i => i.Price is not null));
         }
 
+        /// <summary>Buys by id (clients before 0.2.29): the first listed row of that id.</summary>
         public async Task BuyFromShop(string ownerName, string itemId, int qty)
+        {
+            var row = (await shop.GetShopByOwnerNameAsync(ownerName))?.Items
+                .FirstOrDefault(i => i.ItemId == itemId && i.Price is not null);
+            await BuyFromShopInstance(ownerName, itemId, qty, row?.UpgradeLevel ?? 0, row?.CraftQuality ?? 1f);
+        }
+
+        /// <summary>Buys exactly this listing (same id, upgrade level and quality); the buyer gets
+        /// the piece with that upgrade state, not a +0 copy.</summary>
+        public async Task BuyFromShopInstance(string ownerName, string itemId, int qty, int upgradeLevel, float craftQuality)
         {
             if (qty <= 0) return;
             var buyerName = DisplayName();
@@ -2541,7 +2636,7 @@ namespace Myria.Server.Realm.Hubs
             // buyer's gold or the seller's stock in between (A06 F10). The seller's name is the shop's.
             using var held = await locks.AcquireAsync(buyer.Name, ownerName);
 
-            var (item, state) = await shop.ValidatePurchaseAsync(ownerName, itemId, qty);
+            var (item, state) = await shop.ValidatePurchaseAsync(ownerName, itemId, qty, upgradeLevel, craftQuality);
             if (item is null)
             {
                 await Clients.Caller.SendAsync("ShopBuyResult", false,
@@ -2565,7 +2660,8 @@ namespace Myria.Server.Realm.Hubs
                 return;
             }
 
-            if (!Myria.Lib.Core.Services.Builder.ItemFactory.TryCreateItem(itemId, out var newItem) || newItem is null)
+            var newItem = Myria.Lib.Core.Services.Builder.ItemFactory.CreateItem(itemId, 1, item.UpgradeLevel, item.CraftQuality);
+            if (newItem is null)
             {
                 await Clients.Caller.SendAsync("ShopBuyResult", false, "item_unavailable", itemId, 0, 0L);
                 return;
@@ -2606,7 +2702,7 @@ namespace Myria.Server.Realm.Hubs
             bool sold;
             try
             {
-                sold = await shop.CommitSaleAsync(ownerName, itemId, qty);
+                sold = await shop.CommitSaleAsync(ownerName, itemId, qty, item.UpgradeLevel, item.CraftQuality);
             }
             catch
             {
