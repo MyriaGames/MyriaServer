@@ -13,6 +13,12 @@ namespace Myria.Server.ClassicRealm.Models
         [MaxLength(50)]
         public string Name { get; set; } = string.Empty;
 
+        // NameKey.For(Name): accents removed, case folded - unique, so character names that differ
+        // only in accents or case ("Émile"/"emile") can't both exist. Null only for rows from before
+        // the column existed until the startup backfill (Program.cs) fills them in.
+        [MaxLength(120)]
+        public string? NameKey { get; set; }
+
         public DateTime LastSaved { get; set; } = DateTime.UtcNow;
 
         // Operator ban (admin site): this one character can't be loaded/played until then; the

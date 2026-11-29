@@ -68,6 +68,7 @@ namespace Myria.Server.ClassicRealm.Data
                 // real owner resolve to an impersonator instead.
                 e.Property(c => c.Name).HasMaxLength(50).UseCollation("NOCASE");
                 e.HasIndex(c => c.Name).IsUnique();
+                e.HasIndex(c => c.NameKey).IsUnique();
             });
 
             // Default (binary) collation on purpose, matching Character.UserId and the auth service's

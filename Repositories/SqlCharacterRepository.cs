@@ -87,7 +87,7 @@ namespace Myria.Server.ClassicRealm.Repositories
                 // CharactersController.Save, which explicitly checks for a name collision
                 // before inserting. The DB's global unique index on Character.Name (see
                 // AppDbContext) is the backstop here if this path is ever hit unexpectedly.
-                record = new Character { UserId = username, Name = character.Name };
+                record = new Character { UserId = username, Name = character.Name, NameKey = Myria.Server.ClassicRealm.Services.NameKey.For(character.Name) };
                 db.Characters.Add(record);
             }
 

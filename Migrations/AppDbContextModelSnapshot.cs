@@ -151,6 +151,10 @@ namespace Myria.Server.ClassicRealm.Migrations
                         .HasColumnType("TEXT")
                         .UseCollation("NOCASE");
 
+                    b.Property<string>("NameKey")
+                        .HasMaxLength(120)
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("PotionTierAvailable")
                         .HasColumnType("INTEGER");
 
@@ -221,6 +225,9 @@ namespace Myria.Server.ClassicRealm.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.HasIndex("NameKey")
                         .IsUnique();
 
                     b.ToTable("Characters");
