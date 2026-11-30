@@ -31,6 +31,27 @@ public class UpgradeKeepingTradeShopTests
     }
 
     [Fact]
+    public async Task SellingToAnNpc_ByInstance_SellsExactlyThatPiece()
+    {
+        // CON-002: by id alone the first entry went - selling the +0 could sell the +10.
+        var (realm, alice, _, a, _) = await TwoPlayersAsync();
+        using var _r = realm;
+        Assert.True(await realm.PlaceAsync(alice, 1));                // Royas: shop NPCs here
+        Assert.True(a.Inventory.AddItem(Piece(10, 1.5f), a));
+        Assert.True(a.Inventory.AddItem(Piece(0, 1f), a));
+
+        var result = await realm.Hub(alice).SellItemToNpcInstance(Sword, 1, 0, 1f);
+
+        Assert.True(result.Success, result.Reason);
+        var kept = Assert.Single(Swords(a));
+        Assert.Equal(10, kept.UpgradeLevel);
+
+        var missing = await realm.Hub(alice).SellItemToNpcInstance(Sword, 1, 3, 1f);   // no +3 here
+        Assert.False(missing.Success);
+        Assert.Single(Swords(a));
+    }
+
+    [Fact]
     public async Task Trade_HandsOverTheExactPiece_WithItsUpgradeAndQuality()
     {
         var (realm, alice, bob, a, b) = await TwoPlayersAsync();

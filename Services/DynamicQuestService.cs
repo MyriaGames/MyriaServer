@@ -147,6 +147,25 @@ namespace Myria.Server.ClassicRealm.Services
             await db.QuestGrants.Where(g => g.Id == grantId).ExecuteUpdateAsync(s => s.SetProperty(g => g.Completed, true));
         }
 
+        /// <summary>The holder gave the quest up (CON-003): the grant stops counting as promised, so the
+        /// gap is offered again, and its quest definition is unregistered. The row is deleted - an
+        /// abandoned grant has nothing to remember.</summary>
+        public async Task AbandonAsync(string grantId, string holder)
+        {
+            lock (_sync)
+            {
+                var grant = _open.FirstOrDefault(g => g.Id == grantId
+                    && string.Equals(g.HolderName, holder, StringComparison.OrdinalIgnoreCase));
+                if (grant is null) return;
+                _open.Remove(grant);
+            }
+            QuestManager.UnregisterDynamic(DynamicQuests.QuestIdPrefix + grantId);
+
+            using var scope = scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await db.QuestGrants.Where(g => g.Id == grantId).ExecuteDeleteAsync();
+        }
+
         // ── Internals (callers hold _sync) ────────────────────────────────────
 
         private int Remaining(WorldState world, StockKey k) =>

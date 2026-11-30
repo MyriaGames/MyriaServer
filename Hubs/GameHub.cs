@@ -1204,7 +1204,16 @@ namespace Myria.Server.ClassicRealm.Hubs
         /// Character (inventory + gold), which the server's session copy never learns about, so
         /// the sale is silently lost on the next save (e.g. disconnect).
         /// </summary>
-        public async Task<NpcSellResult> SellItemToNpc(string itemId, int quantity)
+        public Task<NpcSellResult> SellItemToNpc(string itemId, int quantity) =>
+            SellToNpcAsync(itemId, quantity, null);
+
+        /// <summary>Sells exactly the piece with this upgrade level and craft quality (CON-002): by id
+        /// alone the first matching entry went, so selling a +0 could sell the +10. Non-equipment
+        /// items ignore the upgrade arguments.</summary>
+        public Task<NpcSellResult> SellItemToNpcInstance(string itemId, int quantity, int upgradeLevel, float craftQuality) =>
+            SellToNpcAsync(itemId, quantity, (upgradeLevel, craftQuality));
+
+        private async Task<NpcSellResult> SellToNpcAsync(string itemId, int quantity, (int Upgrade, float Quality)? instance)
         {
             if (quantity <= 0) return new NpcSellResult(false, "invalid_quantity", 0, 0);
 
@@ -1217,7 +1226,12 @@ namespace Myria.Server.ClassicRealm.Hubs
                 return new NpcSellResult(false, "no_shop_here", 0, 0);
 
             using var held = await locks.AcquireAsync(player.Name);
-            var invItem = player.Inventory.Items.FirstOrDefault(i => i.Id == itemId);
+            var invItem = instance is { } want
+                && player.Inventory.FindEquipment(itemId, want.Upgrade, want.Quality) is { } piece
+                    ? piece
+                    : instance is not null && player.Inventory.Items.Any(i => i.Id == itemId && i is EquipmentItem)
+                        ? null   // asked for a specific piece that isn't there: don't sell another one
+                        : player.Inventory.Items.FirstOrDefault(i => i.Id == itemId);
             if (invItem == null)
                 return new NpcSellResult(false, "not_owned", 0, 0);
 
@@ -1300,6 +1314,25 @@ namespace Myria.Server.ClassicRealm.Hubs
         /// which is why "the client levels up but the server doesn't" for quests) only ever
         /// applied to the client's local Character and never reached the server's session copy.
         /// </summary>
+        /// <summary>Gives up an active quest (CON-003): clients used to drop it only locally, so the
+        /// server kept counting it and it came back on the next login. A dynamic quest's grant is
+        /// released, so its gap is offered again.</summary>
+        public async Task<bool> AbandonQuest(string questId)
+        {
+            var player = session.Get(Context.ConnectionId);
+            if (player == null) return false;
+            using var held = await locks.AcquireAsync(player.Name);
+            var active = player.ActiveQuests.FirstOrDefault(q => string.Equals(q.Id, questId, StringComparison.OrdinalIgnoreCase));
+            if (active == null) return false;
+
+            player.ActiveQuests.Remove(active);
+            if (active.IsDynamic)
+                await quests.AbandonAsync(DynamicQuests.GrantIdOf(active.Id), player.Name);
+            logger.LogInformation("{Character} abandoned quest {Quest}", player.Name, active.Id);
+            await NotifyCharacterUpdate(player, questProgress: true);
+            return true;
+        }
+
         public async Task<bool> QuestAction(string questId, bool isReturn)
         {
             var player = session.Get(Context.ConnectionId);

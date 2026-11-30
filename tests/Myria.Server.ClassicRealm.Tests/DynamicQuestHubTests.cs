@@ -107,6 +107,35 @@ public class DynamicQuestHubTests
     }
 
     [Fact]
+    public async Task AbandoningABounty_ReleasesItsGrant_SoTheGapIsOfferedAgain()
+    {
+        // CON-003: abandoning used to be client-only - the server kept the quest and the grant.
+        using var r = await BothInRoomAsync(1);
+        Overrun(r.Realm.World.State!);
+        await r.Realm.Hub(r.Alice).JoinAdventurersGuild();
+        var dto = (await r.Realm.Hub(r.Alice).AcceptDynamicQuest(DynamicQuests.Token(new PopulationKey(2, 33))))!;
+        Assert.NotNull(r.Realm.Quests.Get(DynamicQuests.GrantIdOf(dto.Id)));
+
+        Assert.True(await r.Realm.Hub(r.Alice).AbandonQuest(dto.Id));
+
+        Assert.DoesNotContain(r.A.ActiveQuests, q => q.Id == dto.Id);
+        Assert.Null(r.Realm.Quests.Get(DynamicQuests.GrantIdOf(dto.Id)));
+        Assert.False(await r.Realm.Hub(r.Alice).AbandonQuest(dto.Id));   // nothing left to give up
+    }
+
+    [Fact]
+    public async Task AbandoningANormalQuest_RemovesItOnTheServer()
+    {
+        using var r = await BothInRoomAsync(1);
+        var quest = QuestManager.GetAvailableForCharacter(r.A).First();
+        r.A.ActiveQuests.Add(quest.Clone());
+
+        Assert.True(await r.Realm.Hub(r.Alice).AbandonQuest(quest.Id));
+
+        Assert.DoesNotContain(r.A.ActiveQuests, q => q.Id == quest.Id);
+    }
+
+    [Fact]
     public async Task BountyKills_CountOnlyInTheirRoom_AndAreHandedInAtAGuildHouse()
     {
         using var r = await BothInRoomAsync(1);
