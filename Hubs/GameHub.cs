@@ -1333,6 +1333,13 @@ namespace Myria.Server.ClassicRealm.Hubs
             return true;
         }
 
+        /// <summary>The quest list's rule (Wpf, Console): a repeatable quest that was handed in at its NPC
+        /// once can be taken and returned again from anywhere. Dynamic quests never - they belong to
+        /// one NPC instance.</summary>
+        private static bool IsRemoteRepeat(Myria.Lib.Core.Entities.Characters.Character player, Quest quest)
+            => quest.IsRepeatable && !quest.IsDynamic
+               && player.RepeatableQuestRecords.TryGetValue(quest.Id, out var rec) && rec.TimesCompleted >= 1;
+
         public async Task<bool> QuestAction(string questId, bool isReturn)
         {
             var player = session.Get(Context.ConnectionId);
@@ -1348,8 +1355,10 @@ namespace Myria.Server.ClassicRealm.Hubs
                 var active = player.ActiveQuests.FirstOrDefault(q => q.Id == quest.Id);
                 if (active == null) return false;
 
-                // Handed in at the NPC that takes it back (like the client's quest dialog).
-                if (!string.IsNullOrEmpty(active.ReturnNpcIdResolved) && !CharacterRoomHasNpc(active.ReturnNpcIdResolved))
+                // Handed in at the NPC that takes it back (like the client's quest dialog) - except a
+                // repeatable done before, which the quest list hands in from anywhere.
+                if (!IsRemoteRepeat(player, active)
+                    && !string.IsNullOrEmpty(active.ReturnNpcIdResolved) && !CharacterRoomHasNpc(active.ReturnNpcIdResolved))
                     return false;
                 // Dynamic fetch quests belong to one NPC instance (NPC ids repeat across rooms).
                 if (active.ReturnRoomId is int returnRoom && presence.GetRoom(Context.ConnectionId) != returnRoom)
@@ -1410,7 +1419,8 @@ namespace Myria.Server.ClassicRealm.Hubs
                 int partySize = partyId is null ? 1 : party.GetMembers(partyId).Count;
                 if (!QuestManager.IsAcceptable(quest, player, partySize))
                     return false;
-                if (!string.IsNullOrEmpty(quest.GiverNpcId) && !CharacterRoomHasNpc(quest.GiverNpcId))
+                if (!IsRemoteRepeat(player, quest)
+                    && !string.IsNullOrEmpty(quest.GiverNpcId) && !CharacterRoomHasNpc(quest.GiverNpcId))
                     return false;
 
                 // Also counts items the character already carries (they used to show 0/N until a new one
