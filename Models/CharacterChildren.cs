@@ -95,21 +95,6 @@ namespace Myria.Server.ClassicRealm.Models
 
     }
 
-    /// <summary>One slot in the combat skill bar.</summary>
-    public class CharacterSkillSlot
-    {
-        [Key] public int Id { get; set; }
-        public int CharacterId { get; set; }
-        public int SlotIndex { get; set; }
-        /// <summary>Maps to SlottedSkillSource enum value.</summary>
-        public int Source  { get; set; }
-        [MaxLength(100)] public string SkillId { get; set; } = "";
-
-        [ForeignKey(nameof(CharacterId))]
-        public Character Character { get; set; } = null!;
-
-    }
-
     /// <summary>One character's leveling progress on one specific skill - see Myria.Lib's
     /// SkillProgress/SkillLevelingService. UsageCount is the only value ever written directly;
     /// Level/UnspentPoints are always recomputed server-side from it (anti-tamper, same pattern as

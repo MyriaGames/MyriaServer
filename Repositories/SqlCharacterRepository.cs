@@ -70,7 +70,6 @@ namespace Myria.Server.ClassicRealm.Repositories
                 .Include(c => c.CompletedQuests)
                 .Include(c => c.RepeatableQuests)
                 .Include(c => c.Jobs)
-                .Include(c => c.SkillSlots)
                 .Include(c => c.SkillProgress).ThenInclude(sp => sp.PurchasedUpgrades)
                 .Include(c => c.KnownRunes)
                 .Include(c => c.RuneDictionary)
@@ -117,7 +116,6 @@ namespace Myria.Server.ClassicRealm.Repositories
                 .Include(c => c.CompletedQuests)
                 .Include(c => c.RepeatableQuests)
                 .Include(c => c.Jobs)
-                .Include(c => c.SkillSlots)
                 .Include(c => c.SkillProgress).ThenInclude(sp => sp.PurchasedUpgrades)
                 .Include(c => c.KnownRunes).ThenInclude(r => r.AddedWords)
                 .Include(c => c.RuneDictionary)
@@ -250,15 +248,6 @@ namespace Myria.Server.ClassicRealm.Repositories
                     LastSkillUsedDay = j.LastSkillUsedDay
                 });
 
-            // Skill Slots
-            character.SkillSlots.Clear();
-            foreach (var slot in c.SkillSlots.OrderBy(s => s.SlotIndex))
-                character.SkillSlots.Add(new SkillSlot
-                {
-                    Source  = (SlottedSkillSource)slot.Source,
-                    SkillId = slot.SkillId
-                });
-
             // Skill Progress
             character.SkillProgress.Clear();
             foreach (var sp in c.SkillProgress)
@@ -307,8 +296,6 @@ namespace Myria.Server.ClassicRealm.Repositories
             character.ValidateQuestStatuses();
             SkillFactory.UpdateSkills(character);
             BaseRuneService.ResolveRunes(character);
-            SkillSlotService.ResolveSlots(character);
-            SkillSlotService.MigrateIfEmpty(character);
             Myria.Lib.Core.Services.Manager.RaceMigration.Apply(character); // v0.3: retired races -> lore races
             character.Inventory.SplitOverfullStacks(); // repairs equipment merged by the old stack-to-50 bug
             // Anti-tamper, same reasoning as RecalculateUnusedPoints above - Level/UnspentPoints are
@@ -413,13 +400,6 @@ namespace Myria.Server.ClassicRealm.Repositories
                     LastFameTickDay  = j.LastFameTickDay,
                     LastSkillUsedDay = j.LastSkillUsedDay
                 });
-
-            record.SkillSlots.Clear();
-            for (int i = 0; i < character.SkillSlots.Count; i++)
-            {
-                var slot = character.SkillSlots[i];
-                record.SkillSlots.Add(new CharacterSkillSlot { SlotIndex = i, Source = (int)slot.Source, SkillId = slot.SkillId });
-            }
 
             record.SkillProgress.Clear();
             foreach (var sp in character.SkillProgress)

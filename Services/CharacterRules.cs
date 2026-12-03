@@ -46,7 +46,6 @@ namespace Myria.Server.ClassicRealm.Services
             var character = new Character(name, stats) { Race = race, RaceSelected = true, Class = cls };
             StartingEquipmentService.GrantStartingEquipment(character);
             SkillFactory.UpdateSkills(character);
-            SkillSlotService.MigrateIfEmpty(character);
             character.CurrentHealth = character.MaxHealth;
             character.CurrentMana   = character.MaxMana;
             character.CurrentRoom   = RoomService.GetRoomById(1);

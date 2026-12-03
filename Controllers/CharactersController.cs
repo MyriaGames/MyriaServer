@@ -77,7 +77,6 @@ namespace Myria.Server.ClassicRealm.Controllers
                 .Include(c => c.CompletedQuests)
                 .Include(c => c.RepeatableQuests)
                 .Include(c => c.Jobs)
-                .Include(c => c.SkillSlots)
                 .Include(c => c.SkillProgress).ThenInclude(sp => sp.PurchasedUpgrades)
                 .Include(c => c.KnownRunes).ThenInclude(r => r.AddedWords)
                 .Include(c => c.RuneDictionary)
@@ -175,11 +174,6 @@ namespace Myria.Server.ClassicRealm.Controllers
                         LastFameTickDay  = j.LastFameTickDay,
                         LastSkillUsedDay = j.LastSkillUsedDay
                     })
-                    .ToList(),
-
-                SkillSlots = c.SkillSlots
-                    .OrderBy(s => s.SlotIndex)
-                    .Select(s => new CharSaveSkillSlot { SlotIndex = s.SlotIndex, Source = s.Source, SkillId = s.SkillId })
                     .ToList(),
 
                 SkillProgress = c.SkillProgress

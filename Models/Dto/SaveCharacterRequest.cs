@@ -101,7 +101,6 @@ namespace Myria.Server.ClassicRealm.Models.Dto
         public List<string>                   CompletedQuestIds   { get; set; } = new();
         public List<CharSaveRepeatableQuest>  RepeatableQuests    { get; set; } = new();
         public List<CharSaveJob>              Jobs                { get; set; } = new();
-        public List<CharSaveSkillSlot>        SkillSlots          { get; set; } = new();
         public List<CharSaveSkillProgress>    SkillProgress       { get; set; } = new();
         public List<CharSaveKnownRune>        KnownRunes          { get; set; } = new();
         public List<CharSaveRuneDictEntry>    RuneDictionary      { get; set; } = new();
@@ -153,14 +152,6 @@ namespace Myria.Server.ClassicRealm.Models.Dto
         public long   FameXp         { get; set; }
         public int    LastFameTickDay  { get; set; } = -1;
         public int    LastSkillUsedDay { get; set; } = -1;
-    }
-
-    public class CharSaveSkillSlot
-    {
-        public int    SlotIndex { get; set; }
-        /// <summary>SlottedSkillSource enum value.</summary>
-        public int    Source    { get; set; }
-        public string SkillId   { get; set; } = "";
     }
 
     public class CharSaveSkillProgress

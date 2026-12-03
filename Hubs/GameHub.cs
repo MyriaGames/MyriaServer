@@ -1561,30 +1561,6 @@ namespace Myria.Server.ClassicRealm.Hubs
 
         // ── Skills ────────────────────────────────────────────────────────────
 
-        public Task<bool> SlotSkill(string source, string skillId)
-        {
-            var player = session.Get(Context.ConnectionId);
-            if (player == null) return Task.FromResult(false);
-            if (!Enum.TryParse<SlottedSkillSource>(source, out var src)) return Task.FromResult(false);
-            return Task.FromResult(SkillSlotService.TryAddSlot(player, src, skillId));
-        }
-
-        public Task<bool> UnslotSkill(string source, string skillId)
-        {
-            var player = session.Get(Context.ConnectionId);
-            if (player == null) return Task.FromResult(false);
-            if (!Enum.TryParse<SlottedSkillSource>(source, out var src)) return Task.FromResult(false);
-            return Task.FromResult(SkillSlotService.RemoveSlot(player, src, skillId));
-        }
-
-        public Task<bool> ReorderSkillSlot(int fromIndex, int toIndex)
-        {
-            var player = session.Get(Context.ConnectionId);
-            if (player == null) return Task.FromResult(false);
-            SkillSlotService.ReorderSlots(player, fromIndex, toIndex);
-            return Task.FromResult(true);
-        }
-
         /// <summary>Spends one of a skill's own unspent points on one of its upgrade options - see
         /// SkillLevelingService. Server-authoritative: re-derives UnspentPoints from UsageCount
         /// before honoring the spend, same anti-tamper approach as stat-point allocation.</summary>
@@ -4045,7 +4021,7 @@ namespace Myria.Server.ClassicRealm.Hubs
         /// <summary>Resolves a cast-skill request by id/name against the character's learned skills.</summary>
         /// <summary>Resolves a cast-skill request by id/name, with this player's own leveling/
         /// upgrades already applied (see SkillLevelingService.ResolveEffectiveSkill) - matches
-        /// SkillSlotService.ResolveById's client-side resolution so multiplayer combat sees the
+        /// CombatSkillService.GetCombatSkills' client-side resolution so multiplayer combat sees the
         /// same effective stats the client displays.</summary>
         private static Skill? ResolveCastableSkill(Myria.Lib.Core.Entities.Characters.Character player, string skillId)
         {

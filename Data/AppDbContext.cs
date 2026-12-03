@@ -44,7 +44,6 @@ namespace Myria.Server.ClassicRealm.Data
         public DbSet<CharacterCompletedQuest>      CharacterCompletedQuests     => Set<CharacterCompletedQuest>();
         public DbSet<CharacterRepeatableQuest>     CharacterRepeatableQuests    => Set<CharacterRepeatableQuest>();
         public DbSet<CharacterJob>                 CharacterJobs                => Set<CharacterJob>();
-        public DbSet<CharacterSkillSlot>           CharacterSkillSlots          => Set<CharacterSkillSlot>();
         public DbSet<CharacterSkillProgress>       CharacterSkillProgress       => Set<CharacterSkillProgress>();
         public DbSet<CharacterSkillProgressUpgrade> CharacterSkillProgressUpgrades => Set<CharacterSkillProgressUpgrade>();
         public DbSet<CharacterKnownRune>           CharacterKnownRunes          => Set<CharacterKnownRune>();
@@ -109,10 +108,6 @@ namespace Myria.Server.ClassicRealm.Data
 
             modelBuilder.Entity<CharacterJob>(e =>
                 e.HasOne(x => x.Character).WithMany(c => c.Jobs)
-                    .HasForeignKey(x => x.CharacterId).OnDelete(DeleteBehavior.Cascade));
-
-            modelBuilder.Entity<CharacterSkillSlot>(e =>
-                e.HasOne(x => x.Character).WithMany(c => c.SkillSlots)
                     .HasForeignKey(x => x.CharacterId).OnDelete(DeleteBehavior.Cascade));
 
             modelBuilder.Entity<CharacterSkillProgress>(e =>

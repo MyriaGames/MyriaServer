@@ -578,33 +578,6 @@ namespace Myria.Server.ClassicRealm.Migrations
                     b.ToTable("CharacterSkillProgressUpgrades");
                 });
 
-            modelBuilder.Entity("Myria.Server.ClassicRealm.Models.CharacterSkillSlot", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int>("CharacterId")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<string>("SkillId")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("TEXT");
-
-                    b.Property<int>("SlotIndex")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int>("Source")
-                        .HasColumnType("INTEGER");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("CharacterId");
-
-                    b.ToTable("CharacterSkillSlots");
-                });
-
             modelBuilder.Entity("Myria.Server.ClassicRealm.Models.Friendship", b =>
                 {
                     b.Property<int>("Id")
@@ -1264,17 +1237,6 @@ namespace Myria.Server.ClassicRealm.Migrations
                     b.Navigation("SkillProgress");
                 });
 
-            modelBuilder.Entity("Myria.Server.ClassicRealm.Models.CharacterSkillSlot", b =>
-                {
-                    b.HasOne("Myria.Server.ClassicRealm.Models.Character", "Character")
-                        .WithMany("SkillSlots")
-                        .HasForeignKey("CharacterId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Character");
-                });
-
             modelBuilder.Entity("Myria.Server.ClassicRealm.Models.Friendship", b =>
                 {
                     b.HasOne("Myria.Server.ClassicRealm.Models.Character", "AddresseeCharacter")
@@ -1514,8 +1476,6 @@ namespace Myria.Server.ClassicRealm.Migrations
                     b.Navigation("RuneDictionary");
 
                     b.Navigation("SkillProgress");
-
-                    b.Navigation("SkillSlots");
 
                     b.Navigation("Skills");
                 });
