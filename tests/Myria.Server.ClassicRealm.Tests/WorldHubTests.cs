@@ -65,13 +65,13 @@ public class WorldHubTests
         // only the item's own stock; the smith's ingots drain passively (WorldStateTests).
         var (realm, bob, player) = await BobInRoomAsync(1);
         using var _r = realm;
-        Assert.True(player.Money.TryAdd(ItemFactory.CreateItem("iron_sword")!.BuyPrice));
+        Assert.True(player.Money.TryAdd(ItemFactory.CreateItem("novice_greatsword")!.BuyPrice));
         var world = realm.World.State!;
-        var sword = new StockKey(1, "smith_default", "iron_sword");
+        var sword = new StockKey(1, "smith_default", "novice_greatsword");
         var ingot = new StockKey(1, "smith_default", "iron_ingot");
         int swordBefore = world.GetStock(sword), ingotBefore = world.GetStock(ingot);
 
-        var result = await realm.Hub(bob).BuyFromNpcShop("smith_default", "iron_sword", 1);
+        var result = await realm.Hub(bob).BuyFromNpcShop("smith_default", "novice_greatsword", 1);
 
         Assert.True(result.Success, result.Reason);
         Assert.Equal(swordBefore - 1, world.GetStock(sword));

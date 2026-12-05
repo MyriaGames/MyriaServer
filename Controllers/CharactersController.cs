@@ -224,7 +224,7 @@ namespace Myria.Server.ClassicRealm.Controllers
         //   - new character: only Name, Race, Class are taken; the starting state is built here,
         //     exactly as the client's creation page builds it;
         //   - existing character: only the one-time race choice (while RaceSelected is false) and
-        //     the forced change away from RunicMage are applied - every other field is ignored.
+        //     the free class choice away from a removed class are applied - every other field is ignored.
         // The request shape is unchanged, so installed clients (which still send everything) work.
         [HttpPost]
         [ProducesResponseType(StatusCodes.Status200OK)]
@@ -269,7 +269,7 @@ namespace Myria.Server.ClassicRealm.Controllers
             if (req.RaceSelected && !character.RaceSelected)
                 changed |= CharacterRules.TryChooseRace(character, req.Race);
             if (!string.Equals(req.Class, character.Class, StringComparison.OrdinalIgnoreCase))
-                changed |= CharacterRules.TryLeaveRunicMage(character, req.Class);
+                changed |= CharacterRules.TryLeaveRemovedClass(character, req.Class);
 
             if (changed)
                 await repo.SaveAsync(user, character);

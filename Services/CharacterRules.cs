@@ -15,7 +15,8 @@ namespace Myria.Server.ClassicRealm.Services
     // client uses, so installed clients keep working:
     //   1. creating a character from name + race + class (ViewModel_CharacterCreationPage.Create),
     //   2. the one-time race choice for a character created before races existed (RaceSelected false),
-    //   3. the forced class change away from the removed RunicMage class.
+    //   3. the free class choice of a character whose class was removed (v0.3 class rework: Elemental,
+    //      Arcane and Runic Mage; ClassMigration).
     // Everything else a character gains comes from server-side game actions (GameHub).
     public static class CharacterRules
     {
@@ -25,7 +26,6 @@ namespace Myria.Server.ClassicRealm.Services
         public static bool IsSelectableClass(string? race, string? cls) =>
             !string.IsNullOrWhiteSpace(cls) &&
             ClassProfile.All.ContainsKey(cls) &&
-            !cls.Equals(CharacterClass.RunicMage, StringComparison.OrdinalIgnoreCase) &&
             (race is null || ClassManager.IsClassAllowed(race, cls));
 
         /// <summary>A brand-new character, exactly as the client's creation page builds it.</summary>
@@ -78,14 +78,9 @@ namespace Myria.Server.ClassicRealm.Services
             return true;
         }
 
-        /// <summary>The forced class change away from RunicMage (same as ViewModel_ClassReselectionPage:
-        /// the normal class-change cooldown is skipped). Only while the class is RunicMage.</summary>
-        public static bool TryLeaveRunicMage(Character character, string newClass)
-        {
-            if (!character.Class.Equals(CharacterClass.RunicMage, StringComparison.OrdinalIgnoreCase)) return false;
-            if (!IsSelectableClass(character.Race, newClass)) return false;
-            character.LastClassChanged = DateTime.MinValue;
-            return ClassManager.SetClass(character, newClass);
-        }
+        /// <summary>The free class choice of a character whose class was removed (same as ViewModel_ClassReselectionPage:
+        /// no cooldown, the old class XP moves over). Only while the class no longer exists.</summary>
+        public static bool TryLeaveRemovedClass(Character character, string newClass) =>
+            IsSelectableClass(character.Race, newClass) && ClassMigration.TryChooseNewClass(character, newClass);
     }
 }

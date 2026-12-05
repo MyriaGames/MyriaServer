@@ -15,6 +15,7 @@ public class EquipInstanceTests
     {
         var e = (EquipmentItem)ItemFactory.CreateItem("iron_sword", 1, level, 1f)!;
         e.AllowedClasses.Clear();   // usable by the test character's class
+        e.WeaponType = null;        // (class weapon rules only judge pieces with a kind)
         return e;
     }
 
